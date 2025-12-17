@@ -1,0 +1,1840 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Lynn's Flight Deck</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Import Map for React & Modules -->
+    <script type="importmap">
+    {
+        "imports": {
+            "react": "https://esm.sh/react@18.2.0",
+            "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
+            "lucide-react": "https://esm.sh/lucide-react@0.263.1",
+            "firebase/app": "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js",
+            "firebase/auth": "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js",
+            "firebase/firestore": "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js"
+        }
+    }
+    </script>
+
+    <!-- Babel for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+        /* Custom Scrollbar - Only prominent on Desktop */
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 4px;
+            height: 4px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: rgba(0, 0, 0, 0.1);
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: rgba(6, 182, 212, 0.3);
+            border-radius: 2px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+            background: rgba(6, 182, 212, 0.5);
+        }
+        @keyframes scan {
+            0% { transform: translateY(-100%); }
+            100% { transform: translateY(100%); }
+        }
+        .animate-scan {
+            animation: scan 2s linear infinite;
+        }
+        .text-shadow-sm {
+            text-shadow: 0 0 10px rgba(6, 182, 212, 0.5);
+        }
+        /* Mobile Input Zoom Fix */
+        input, textarea, select {
+            font-size: 16px; 
+        }
+        @media (min-width: 768px) {
+            input, textarea, select {
+                font-size: 0.875rem; /* 14px */
+            }
+        }
+        /* Touch Action for better scrolling on mobile */
+        .touch-pan-y {
+            touch-action: pan-y;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel" data-type="module">
+        import React, { useState, useEffect, useRef } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import {
+            Activity, Wind, Navigation, Wifi, Battery, Shield, Cpu, AlertCircle,
+            Crosshair, Radio, Settings, Maximize2, Power, Zap, Globe, Thermometer,
+            Map, Compass, Layout, Briefcase, User, ArrowRight, CheckCircle, XCircle,
+            BookOpen, Home, CloudSun, Database, FileText, Clock, Search, Box, Anchor,
+            Plane, Wrench, ClipboardCheck, TrendingUp, Award, AlertTriangle, CheckSquare,
+            Moon, Sun, Info, BrainCircuit, Move, Target, BarChart3, PenTool, Save,
+            Trash2, HelpCircle, Coffee, PlaneLanding, PlaneTakeoff, LogOut, Radar,
+            List, Fuel, ChevronRight, WifiOff, Sunrise, Sunset, MoreHorizontal, Plus,
+            PlayCircle, PauseCircle, Loader2, Cloud, Ear, Lock, Droplets, Filter,
+            Layers, Lightbulb, GitMerge, Fingerprint, MapPin, X, ArrowLeftRight,
+            History, Stethoscope, Crown, Star, Ruler, Flower2, Monitor, Languages,
+            Package, Server, Eye, Bug, BoxSelect, Eraser, Milestone, Check,
+            FileSpreadsheet, MessageCircle, DollarSign, Trees, Utensils, Book,
+            Map as MapIcon, Lock as LockIcon, Folder, Anchor as AnchorIcon, Network,
+            Scroll, ZapOff, Heart, ThumbsUp, ThumbsDown, Flag, MessageSquare, Calendar,
+            Tags, Sparkles
+        } from 'lucide-react';
+
+        // --- Firebase Imports ---
+        import { initializeApp } from 'firebase/app';
+        import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from 'firebase/auth';
+        import {
+            getFirestore, collection, addDoc, updateDoc, deleteDoc, doc, setDoc,
+            onSnapshot, serverTimestamp, query, increment, where
+        } from 'firebase/firestore';
+
+        // --- Firebase Initialization ---
+        // TODO: 如果要上傳到 Tinny.host，請在下方填入您的 Firebase 設定
+        const myFirebaseConfig = {
+            // apiKey: "您的 API KEY",
+            // authDomain: "您的專案 ID.firebaseapp.com",
+            // projectId: "您的專案 ID",
+            // storageBucket: "您的專案 ID.appspot.com",
+            // messagingSenderId: "...",
+            // appId: "..."
+        };
+
+        const firebaseConfig = (typeof __firebase_config !== 'undefined') 
+            ? JSON.parse(__firebase_config) 
+            : myFirebaseConfig;
+
+        const app = Object.keys(firebaseConfig).length > 0 ? initializeApp(firebaseConfig) : null;
+        const auth = app ? getAuth(app) : null;
+        const db = app ? getFirestore(app) : null;
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'flight-deck-standalone';
+
+        // --- GEMINI API HELPER ---
+        const callGemini = async (prompt, systemPrompt = "") => {
+            const apiKey = ""; // API Key provided by environment
+            if (!apiKey) {
+                console.error("API Key missing");
+                return null;
+            }
+            
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+            
+            const payload = {
+                contents: [{ parts: [{ text: prompt }] }],
+                systemInstruction: { parts: [{ text: systemPrompt }] }
+            };
+
+            try {
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                
+                if (!response.ok) throw new Error(`Gemini API Error: ${response.statusText}`);
+                
+                const data = await response.json();
+                return data.candidates?.[0]?.content?.parts?.[0]?.text;
+            } catch (error) {
+                console.error("Gemini Call Failed:", error);
+                return null;
+            }
+        };
+
+        // --- MOCK DATA ---
+        const MOCK_DATA = {
+            stats: { pro: 4250, life: 3100 },
+            tasks: [
+                { id: 'm1', text: '⚔️ 研究挪威數位遊牧簽證 (D-Visa)', status: 'pending', tag: 'research' },
+                { id: 'm2', text: '整理 Notion 旅遊資料庫架構', status: 'done', tag: 'system' },
+                { id: 'm3', text: '預約牙醫定期檢查', status: 'noise', tag: 'life' },
+                { id: 'm4', text: '閱讀 "Atomic Habits" Ch.3', status: 'pending', tag: 'study' },
+                { id: 'm5', text: '回覆工作 Email (Batching)', status: 'waiting', tag: 'work' },
+            ],
+            history: [
+                { id: 'h1', text: '完成深度工作 3 小時', points: '+100 XP', type: 'pro', timestamp: new Date(Date.now() - 3600000).toISOString() },
+                { id: 'h2', text: '拒絕了無意義的社交聚會', points: '+100 XP', type: 'life', timestamp: new Date(Date.now() - 86400000).toISOString() },
+                { id: 'h3', text: '整理房間恢復 Apple Store 風格', points: '+30 XP', type: 'life', timestamp: new Date(Date.now() - 172800000).toISOString() },
+            ],
+            patterns: [
+                { id: 'p1', text: '每到週五下午就感到莫名焦慮', count: 3, status: 'active', logs: [{timestamp: new Date().toISOString(), note: '又來了'}] },
+                { id: 'p2', text: '別人說話大聲時會想逃避', count: 1, status: 'active', logs: [] },
+            ],
+            protocols: [
+                { id: 'pr1', type: 'tactical', rule: '焦慮時 -> 戴上降噪耳機，播放白噪音 15 分鐘', trigger: '環境噪音過大' },
+                { id: 'pr2', type: 'strategic', rule: '觀察者模式：不攝入他人情緒，只記錄事實', trigger: '遇到情緒化的人', rootCause: '界線不清' }
+            ],
+            travelLogs: [
+                { id: 't1', name: '藍瓶咖啡 清澄白河店', country: '🇯🇵 Tokyo', type: 'good', comment: '陽光灑下來的時候覺得世界很安靜，那是久違的放鬆感。', createdAt: new Date(Date.now() - 100000000) },
+                { id: 't2', name: '巴黎北站周邊', country: '🇫🇷 Paris', type: 'bad', comment: '氣氛混亂，薦骨感覺不舒服，下次絕對繞道。', createdAt: new Date(Date.now() - 200000000) },
+            ],
+            loveLogs: [
+                { id: 'l1', action: '幫我剝蝦', type: 'fuel', comment: '雖然是小事，但覺得被像公主一樣照顧，薦骨發熱。', createdAt: new Date(Date.now() - 50000000) },
+                { id: 'l2', action: '聽我抱怨工作沒有打斷我', type: 'fuel', comment: '感受到被接納的安全感。', createdAt: new Date(Date.now() - 150000000), retrospectives: [{note: '現在回想，這其實是他一貫的溫柔。', timestamp: new Date().toISOString()}] },
+            ]
+        };
+
+        const THEMES = {
+            dark: {
+                bg: 'bg-slate-950',
+                panel: 'bg-slate-900/90',
+                panelBorder: 'border-slate-800',
+                textMain: 'text-slate-200',
+                textDim: 'text-slate-500',
+                textHighlight: 'text-white',
+                inputBg: 'bg-slate-900',
+                inputBorder: 'border-slate-700',
+                radarBg: 'bg-slate-900/50',
+                radarBorder: 'border-slate-700',
+                radarGrid: 'border-slate-800',
+                modalBg: 'bg-slate-900',
+                modalBorder: 'border-slate-700',
+                gaugeTrack: 'text-slate-800',
+                buttonInactive: 'bg-slate-900 border-slate-700 text-slate-400',
+                logBg: 'bg-black/40',
+                checklistBg: 'bg-slate-900',
+                checklistBorder: 'border-slate-800',
+                checklistItemBg: 'bg-slate-800/40',
+                checklistIconBg: 'bg-slate-900 border-slate-600',
+                headerBg: 'bg-slate-900/90',
+                headerBorder: 'border-slate-800',
+            },
+            light: {
+                bg: 'bg-slate-100',
+                panel: 'bg-white/90',
+                panelBorder: 'border-slate-200',
+                textMain: 'text-slate-800',
+                textDim: 'text-slate-400',
+                textHighlight: 'text-slate-900',
+                inputBg: 'bg-white',
+                inputBorder: 'border-slate-300',
+                radarBg: 'bg-white',
+                radarBorder: 'border-slate-200',
+                radarGrid: 'border-slate-100',
+                modalBg: 'bg-white',
+                modalBorder: 'border-slate-200',
+                gaugeTrack: 'text-slate-200',
+                buttonInactive: 'bg-white border-slate-200 text-slate-500 hover:bg-slate-50',
+                logBg: 'bg-slate-50 border-slate-200',
+                checklistBg: 'bg-white',
+                checklistBorder: 'border-slate-200',
+                checklistItemBg: 'bg-slate-50',
+                checklistIconBg: 'bg-white border-slate-300',
+                headerBg: 'bg-white/90',
+                headerBorder: 'border-slate-200',
+            }
+        };
+
+        const PHASE_ACTIONS = {
+            reset: [
+                { id: 'retreat', icon: Shield, xp: 50, type: 'life', color: 'emerald' },
+                { id: 'reset', icon: Layers, xp: 30, type: 'life', color: 'cyan' },
+                { id: 'sop', icon: FileText, xp: 100, type: 'pro', color: 'amber' },
+                { id: 'no', icon: Power, xp: 100, type: 'life', color: 'rose' }
+            ],
+            build: [
+                { id: 'sop_adv', icon: FileText, xp: 150, type: 'pro', color: 'amber' },
+                { id: 'data', icon: FileSpreadsheet, xp: 80, type: 'pro', color: 'cyan' },
+                { id: 'deep', icon: BrainCircuit, xp: 100, type: 'pro', color: 'indigo' },
+                { id: 'english', icon: Languages, xp: 50, type: 'pro', color: 'rose' }
+            ],
+            transition: [
+                { id: 'portfolio', icon: (props) => <Briefcase {...props} />, xp: 200, type: 'pro', color: 'amber' },
+                { id: 'network', icon: MessageCircle, xp: 50, type: 'pro', color: 'cyan' },
+                { id: 'saving', icon: DollarSign, xp: 50, type: 'life', color: 'emerald' },
+                { id: 'research', icon: Globe, xp: 50, type: 'pro', color: 'indigo' }
+            ],
+            landing: [
+                { id: 'nature', icon: Trees, xp: 100, type: 'life', color: 'emerald' },
+                { id: 'cook', icon: Utensils, xp: 50, type: 'life', color: 'orange' },
+                { id: 'read', icon: Book, xp: 50, type: 'life', color: 'indigo' },
+                { id: 'offline', icon: WifiOff, xp: 100, type: 'life', color: 'slate' }
+            ]
+        };
+
+        const TRANSLATIONS = {
+            en: {
+                appTitle: "Lynn's Flight Deck",
+                online: "ONLINE",
+                spatialAwareness: "SPATIAL AWARENESS",
+                systemProtocols: "SYSTEM PROTOCOLS",
+                tacticalDisplay: "TACTICAL DISPLAY",
+                signalFilter: "SIGNAL FILTER",
+                flightRecorder: "FLIGHT RECORDER",
+                focus: "FOCUS LOAD",
+                totalXp: "TOTAL FLIGHT MILEAGE",
+                career: "CAREER MILEAGE",
+                energy: "LIFE ENERGY",
+                load: "LOAD",
+                missionObjectives: "MISSION OBJECTIVES",
+                uplinkEstablished: "UPLINK ESTABLISHED",
+                noDirectives: "NO ACTIVE DIRECTIVES",
+                awaitingInput: "AWAITING INPUT...",
+                enterDirective: "ENTER DIRECTIVE...",
+                interferenceLog: "INTERFERENCE LOG",
+                signalClear: "SIGNAL CLEAR",
+                patternDetected: "PATTERN DETECTED. OPTIMIZE.",
+                systemReady: "SYSTEM READY...",
+                manual: "MANUAL",
+                specs: "SPECS",
+                waypoints: "WAYPOINTS",
+                startup: "STARTUP",
+                shutdown: "SHUTDOWN",
+                currentPhase: "CURRENT PHASE",
+                proXp: "CAREER XP",
+                lifeXp: "LIFE XP",
+                clickGuide: "CLICK FOR PHASE GUIDE",
+                clearCompleted: "CLEAR COMPLETED",
+                archiveLogs: "ARCHIVE",
+                quickActions: "QUICK ACTIONS",
+                patternBtn: "BLACK BOX",
+                aiCommsBtn: "AI-COMMS",
+                aiAdvisorTitle: "AI INTELLIGENCE OFFICER",
+                aiWelcome: "Link established. Ready for tactical assessment.",
+                aiAnalyzeBtn: "REQUEST TACTICAL REPORT",
+                patternTitle: "BLACK BOX ANALYZER (PATTERN RECOGNITION)",
+                patternSub: "Convert recurring signals into permanent protocols. Use 'Strategic Adjustment' for structural issues.",
+                patternInputPlaceholder: "Describe current frustration or inspiration...",
+                sopInputPlaceholder: "Enter SOP (e.g. If tired, rest 15m)",
+                patternAdd: "RECORD SIGNAL",
+                patternListTitle: "DETECTED PATTERNS (CLICK +1 IF RECURRING)",
+                patternProtocolTitle: "ESTABLISHED PROTOCOLS & STRATEGIES",
+                patternConvert: "CONVERT TO PROTOCOL",
+                patternResolve: "RESEARCH COMPLETE: CREATE PROTOCOL",
+                patternDelete: "DESTROY",
+                patternCount: "COUNT:",
+                patternThreshold: "THRESHOLD REACHED: SELECT DISPOSITION",
+                patternTypeTactical: "TACTICAL (SOP)",
+                patternTypeStrategic: "STRATEGIC (STRUCTURAL)",
+                patternTypeQuest: "EXPLORATION QUEST",
+                patternRootCause: "ROOT CAUSE / CORE CONFLICT:",
+                patternStrategy: "STRATEGIC ADJUSTMENT (LONG-TERM):",
+                questPrefix: "⚔️ QUEST: ",
+                initialLog: "INITIAL SIGNAL DETECTED",
+                incubatingLabel: "INCUBATING",
+                questComplete: "QUEST COMPLETE",
+                questPaused: "QUEST PAUSED",
+                questDropped: "QUEST DROPPED",
+                questActive: "QUEST ACTIVE",
+                btnAIAnalyze: "✨ AI ANALYZE",
+                analyzing: "COMPUTING...",
+                systemDefs: {
+                    blackbox: { title: "BLACK BOX", subtitle: "PATTERN RECOGNITION", keyword: "EVOLUTION", desc: "Recurring events (>3 times). Used to optimize flows and build SOPs." },
+                    waypoints: { title: "WAYPOINTS", subtitle: "COORDINATES", keyword: "MEMORY", desc: "Single experiences. Used to collect good moments or mark hazards." }
+                },
+                patternInputHelp: "First record: Just tag the core emotion or event. Single points are noise; three times is a pattern.",
+                waypointsTitle: "NAVIGATION LOG (WAYPOINTS & BEACONS)",
+                waypointsSub: "Travel navigation markers and Love energy beacons.",
+                waypointTravel: "TRAVEL RADAR (MAP)",
+                waypointLove: "LOVE BEACON (FUEL)",
+                waypointHeaderTravel: "NEW COORDINATES",
+                waypointHeaderLove: "NEW SIGNAL",
+                waypointInputTravel: "Enter location name...",
+                waypointInputLove: "Enter key moment or action...",
+                waypointCommentTravel: "What happened on the journey? How did that relaxed self feel?",
+                waypointCommentLove: "What was the immediate feeling?",
+                waypointLabelLoc: "LOCATION",
+                waypointLabelStimulus: "STIMULUS",
+                waypointLabelCountry: "COUNTRY/TAG",
+                waypointLabelFeel: "JOURNEY & FEELING",
+                waypointLabelResonance: "RESONANCE",
+                waypointCountryPlaceholder: "E.g. 🇯🇵 Tokyo",
+                btnGood: "RECOMMEND (GREEN)",
+                btnBad: "AVOID (RED)",
+                btnRecord: "CAPTURE SIGNAL",
+                addRetro: "+ ADD RETROSPECTIVE",
+                retroPlaceholder: "Retrospective: How do you see this now?",
+                dateLabel: "DATE (SELECT IF BACKDATING):",
+                closeCase: "CLOSE CASE",
+                close: "CLOSE",
+                addContext: "+1 & NOTE",
+                confirmLog: "CONFIRM LOG",
+                contextPlaceholder: "Why did this happen? (Context)",
+                caseHistory: "CASE HISTORY (EVIDENCE):",
+                questInfo: "This will create an <strong>Exploration Quest</strong> in your task list and move this pattern to incubation. No need to solve immediately.",
+                btnSaveSOP: "SAVE SOP",
+                btnDeployStrategy: "DEPLOY STRATEGY",
+                btnCreateQuest: "CREATE QUEST",
+                labelStrategic: "STRATEGIC ORDER",
+                labelSOP: "SOP ESTABLISHED",
+                labelRootCause: "ROOT CAUSE:",
+                labelOrigin: "ORIGIN:",
+                emptySignals: "NO ACTIVE SIGNALS.",
+                emptyProtocols: "NO PROTOCOLS ESTABLISHED.",
+                zoneConfigTitle: "ZONE CONFIGURATION",
+                zoneDesc: {
+                    functional: "Desk: Max 3 items. Clean surface.",
+                    repair: "Bed: Retreat zone. No work allowed.",
+                    flow: "Storage: 1+1 Inventory. Visible.",
+                    aesthetic: "Soul: Warm light. Small rituals."
+                },
+                hudLabels: {
+                    lEng: "L-ENG: CAREER",
+                    status: "FLIGHT STATUS: ORBITAL",
+                    rEng: "R-ENG: LIFE",
+                    thrustA: "THRUST A",
+                    thrustB: "THRUST B"
+                },
+                actionLabels: {
+                retreat: "戰術撤退", reset: "空間重置", sop: "SOP 建立", no: "拒絕社交",
+                sop_adv: "SOP 升級", data: "資料整理", deep: "深度工作", english: "英文模式",
+                portfolio: "作品集", network: "建立連結", saving: "財務檢視", research: "北歐研究",
+                nature: "自然療癒", cook: "自煮滋養", read: "深度閱讀", offline: "完全離線"
+                },
+                actionFeedback: {
+                retreat: "護盾開啟。能量已保護 (+生活 XP)",
+                reset: "空間淨空。秩序已恢復 (+生活 XP)",
+                sop: "系統升級。知識已存檔 (+專業 XP)",
+                no: "邊界設立。電力已節省 (+生活 XP)",
+                sop_adv: "進階協議已建立 (+專業 XP)",
+                data: "混亂已整理。清晰度提升 (+專業 XP)",
+                deep: "深度潛航完成。核心強化 (+專業 XP)",
+                english: "語言矩陣升級 (+專業 XP)",
+                portfolio: "資產已建立。價值提升 (+專業 XP)",
+                network: "橋樑已搭建。連結確認 (+專業 XP)",
+                saving: "資源已鎖定。安全感提升 (+生活 XP)",
+                research: "地圖已更新。視野清晰 (+專業 XP)",
+                nature: "系統接地。修復模式 (+生活 XP)",
+                cook: "燃料合成。自我照顧 (+生活 XP)",
+                read: "智慧已上傳 (+生活 XP)",
+                offline: "完全斷線。平靜已恢復 (+生活 XP)"
+                },
+                phases: {
+                deepWork: "高空巡航 (深度工作)",
+                refuel: "空中加油 (休息充電)",
+                maneuver: "低空應變 (回應模式)",
+                rest: "停機歸位 (下班模式)"
+                },
+                status: {
+                optimal: "完成",
+                standby: "等待",
+                jammed: "卡關",
+                active: "進行中"
+                },
+                checklist: {
+                t1: { text: '燃料補給', subtext: '檢查水份攝取' },
+                t2: { text: '薦骨掃描', subtext: '確認能量存量' },
+                t3: { text: '防護罩開啟', subtext: '降噪耳機 / 音樂' },
+                t4: { text: '鎖定航向', subtext: '確認今日主線' },
+                l1: { text: '切斷訊號', subtext: '關閉通訊軟體' },
+                l2: { text: '跑道淨空', subtext: '桌面物理歸零' },
+                l3: { text: '機師彈射', subtext: '靈魂登出下班' },
+                },
+                modals: {
+                emergency: "緊急應變程序",
+                override: "控制權已覆蓋。當系統不穩定時執行以下動作。",
+                turbulence: "遭遇亂流 (情緒/混亂)",
+                turbulenceItems: [
+                { label: "開啟防護", desc: "戴上降噪耳機，物理隔絕。" },
+                { label: "戰術撤退", desc: "離開現場 15 分鐘。" },
+                { label: "無線電靜默", desc: "閉嘴，不解釋，不辯解。" }
+                ],
+                lowFuel: "燃料耗盡 (過勞/沒電)",
+                lowFuelItems: [
+                { label: "空中加油", desc: "立刻攝取水份與食物。" },
+                { label: "跑道淨空", desc: "整理桌面，恢復秩序。" },
+                { label: "強制休眠", desc: "回家躺平，關閉系統。" }
+                ],
+                specsTitle: "機體優化規格 (Lynn v4.6)",
+                specsSub: "基於 MG + 學者型 + 導航者人格的核心分析。",
+                specItems: [
+                { title: "核心引擎：MG 薦骨動力", icon: "Zap", color: "text-orange-500", desc: "非線性、爆發型能量。嚴禁強制啟動，需等待「回應」點火。適合短時間高強度衝刺，必須搭配頻繁的冷卻重置。" },
+                { title: "導航系統：學者型雷達", icon: "Map", color: "text-indigo-500", desc: "高度依賴「視覺化地圖」。需要「大地圖」提供安全感，但需要「開放領空」進行自由探索。邏輯與結構是系統安定的關鍵。" },
+                { title: "燃料系統：視覺化庫存", icon: "Eye", color: "text-cyan-500", desc: "視覺管理協議。「看不見 = 不存在」。採用「1+1」庫存策略（使用中+1備品）。零雜物 = 零焦慮 = 高效能。" },
+                { title: "裝甲護盾：4/6 高敏塗層", icon: "Shield", color: "text-emerald-500", desc: "高敏感防護罩。適合「低語境」環境（如北歐）。易受情緒滲透與噪音干擾。必須執行「定期撤退 (Retreat)」以修復護盾完整性。" },
+                { title: "主要任務：系統架構師", icon: "Server", color: "text-rose-500", desc: "將混亂轉化為秩序。核心職能：文件化 (Documentation)、後台運營 (Ops)、資料支援。非前線作戰單位，而是戰略骨幹。" }
+                ],
+                behaviorTitle: "系統行為診斷 (自我觀察回饋)",
+                behaviorItems: [
+                { obs: "對晨間日記/冥想毫無動力，雖是大眾推薦的好習慣。", analysis: "【引擎不相容】MG 引擎是「回應制」。面對空白紙張硬寫日記屬於「發起」，會導致引擎空轉。冥想要求關閉雷達，違反高敏偵測的天性。", fix: "改用「戰術板」：看著選項做反應（勾選/刪除），而非無中生有。" },
+                { obs: "被評價為「難以掌握/難相處」，但我只是實事求是。", analysis: "【導航者特質】這不是 Bug，是導航系統的「自動校正」功能。系統優先級：事實 > 人情。當發現邏輯錯誤時，會本能拒絕執行錯誤指令。", fix: "接受設定：你是「參謀/架構師」，本來就不適合當盲從的兵。" },
+                { obs: "看到解法但負責人不執行，或自己有方向卻沒能力做時，感到極度煩躁。", analysis: "【架構師的詛咒】你看得見「最佳路徑」，但現實（他人怠惰/技能落差）跟不上。這是「速度差」造成的摩擦。你討厭不負責，是因為這破壞了系統的完整性。", fix: "他人：練習「課題分離」，不替人負責，這才是對自己負責。自己：將「沒能力」的焦慮轉化為具體的「待學技能 (Quest)」，標記在待辦事項，不要用情緒內耗。" }
+                ],
+                phaseTitle: "飛行節奏導航 (Flight Rhythm)",
+                phaseSub: "MG 學者型人格的每日能量管理守則",
+                phases: [
+                { id: "deepWork", time: "09:00 - 12:00", title: "高空巡航 (深度工作)", color: "text-emerald-500", icon: "Sun", desc: "黃金時段。大腦最乾淨、邏輯最強。", dos: ["資料分析", "系統建構", "策略規劃", "複雜文件"], donts: ["開會", "社交", "行政雜事", "情緒勞動"] },
+                { id: "refuel", time: "12:00 - 14:00", title: "空中加油 (能量恢復)", color: "text-amber-500", icon: "Coffee", desc: "System cooling period. Disengage main thrusters.", dos: ["獨自吃飯", "散步/自然", "安靜", "無輸入模式"], donts: ["社交午餐", "回答問題", "深度思考"] },
+                { id: "maneuver", time: "14:00 - 16:00", title: "低空應變 (回應模式)", color: "text-cyan-500", icon: "Activity", desc: "次級深度。適合例行公事與維護作業。", dos: ["回覆郵件/訊息", "例行報告", "資料清洗", "進度追蹤"], donts: ["啟動大型新專案", "高風險決策"] },
+                { id: "rest", time: "16:00 +", title: "停機歸位 (系統關閉)", color: "text-indigo-500", icon: "Moon", desc: "完全關機。回到基地修復。", dos: ["空間 Reset", "料理/滋養", "個人研究", "睡眠"], donts: ["工作訊息", "煩惱明天", "藍光刺激"] }
+                ],
+                spatialTitle: "生活空間佈局指南",
+                spatialSub: "Apple 風格 × 可視化 × 備品 1+1",
+                spatialPrinciples: [
+                { title: "可視化原則", desc: "看不到＝不存在。抽屜一拉即見全貌，不需翻找記憶。" },
+                { title: "1+1 備品系統", desc: "一份使用中，一份備品。不囤貨，保持流動與新鮮。" },
+                { title: "Apple 空間感", desc: "80% 留白，20% 物件。桌面只留必要，降低視覺雜訊。" },
+                { title: "零阻力動線", desc: "物品必須在「手伸出去就拿到」的地方。" }
+                ],
+                milestoneTitle: "整合導航圖 (XP + Skills)",
+                milestoneSub: "XP 是燃料，技能是推進器。準備度決定階段。",
+                xpDefinitions: {
+                career: { title: "職涯里程 (Career XP) = 硬實力籌碼", desc: "滿條代表：作品集完成、英文文件力達標。這意味著「你可以買機票了」，你有足夠的專業去申請北歐碩士或後台工作。" },
+                life: { title: "生活能量 (Life XP) = 內在護盾", desc: "滿條代表：神經系統修復完畢。你的空間像 Apple Store 一樣乾淨，你的心像北歐一樣安靜。以前會讓你崩潰的情緒勒索，現在完全傷不到你。" }
+                },
+                flightPath: [
+                { id: "reset", year: "2026", phase: "第一階段：整頓 (RESET)", xpMin: 0, xpMax: 3000, theme: "清空 • 秩序 • 打底", goal: "建立「後台支援能力」的基礎。", unlocksText: "戰術行動解鎖：", skills: [
+                { name: "文件化能力", desc: "SOP 撰寫, 流程圖繪製, Notion 架構。" },
+                { name: "空間管理", desc: "可視化收納系統, 備品 1+1 原則。" },
+                { name: "職場英文", desc: "專業 Email / 會議記錄 (基礎)。" }
+                ] },
+                { id: "build", year: "2027", phase: "第二階段：累積 (BUILD)", xpMin: 3000, xpMax: 8000, theme: "專業成形 • 數據素養", goal: "轉型為「資料/系統」專業人員。", unlocksText: "戰術行動解鎖：", skills: [
+                { name: "數據素養", desc: "Excel (樞紐/函數), Power BI 基礎儀表板。" },
+                { name: "流程運營", desc: "BPMN 流程圖, 流程優化分析。" },
+                { name: "作品集", desc: "產出 3 份核心作品 (SOP, 流程分析, 數據報表)。" }
+                ] },
+                { id: "transition", year: "2028-2029", phase: "第三階段：轉場 (TRANSITION)", xpMin: 8000, xpMax: 12000, theme: "申請 • 身份轉換", goal: "取得北歐入場券 (Offer)。", unlocksText: "戰術行動解鎖：", skills: [
+                { name: "申請準備", desc: "CV 優化, 動機信 (Motivation Letter)。" },
+                { name: "北歐研究", desc: "學校選系, 簽證/移民法規研究。" },
+                { name: "財務規劃", desc: "移居預算最終確認。" }
+                ] },
+                { id: "landing", year: "2030+", phase: "第四階段：落地 (LANDING)", xpMin: 12000, xpMax: 99999, theme: "穩定 • 第二人生", goal: "安靜、穩定的北歐生活。", unlocksText: "戰術行動解鎖：", skills: [
+                { name: "文化適應", desc: "挪威語 A1, 當地文化規範。" },
+                { name: "在地連結", desc: "建立在地專業連結網。" }
+                ] }
+                ],
+                actionTitle: "行動定義卡 (標準書)",
+                actionSub: "什麼時候可以按？ 不要有壓力，只要有感就好。",
+                actionsDef: {
+                reset: [
+                { id: 'retreat', title: "戰術撤退 (生活 XP)", desc: "物理/數位斷聯 > 15 分鐘。標準：心跳恢復平穩，噪音被過濾。" },
+                { id: 'reset', title: "空間重置 (生活 XP)", desc: "恢復「原廠設定」。標準：桌面看起來像 Apple Store 展示桌（無雜物）。" },
+                { id: 'sop', title: "SOP 建立 (專業 XP)", desc: "外部化大腦。標準：為重複做過 >2 次的任務建立文件/清單。下次做這件事＝零腦力。" },
+                { id: 'no', title: "拒絕社交 (生活 XP)", desc: "邊界防禦。標準：對消耗你的人說「不」或「晚點」，且沒有罪惡感。" }
+                ],
+                build: [
+                { id: 'sop_adv', title: "SOP 升級 (專業 XP)", desc: "進階流程優化。繪製複雜流程圖，找出卡點並提出解決方案。" },
+                { id: 'data', title: "資料整理 (專業 XP)", desc: "資料清洗與結構化。Excel/Airtable 整理 > 30 分鐘。" },
+                { id: 'deep', title: "深度工作 (專業 XP)", desc: "3小時無干擾工作區塊。專注於單一核心產出。" },
+                { id: 'english', title: "英文模式 (專業 XP)", desc: "全英文完成一項任務（閱讀、寫作或思考）。" }
+                ],
+                transition: [
+                { id: 'portfolio', title: "作品集 (專業 XP)", desc: "將過去的成果轉化為可展示的案例。新增一個 Case Study。" },
+                { id: 'network', title: "建立連結 (專業 XP)", desc: "與北歐/專業領域人士進行有意義的互動（非閒聊）。" },
+                { id: 'saving', title: "財務檢視 (生活 XP)", desc: "檢視移居基金進度。確認財務安全網。" },
+                { id: 'research', title: "北歐研究 (專業 XP)", desc: "研究目標學校、職缺或簽證細節。" }
+                ],
+                landing: [
+                { id: 'nature', title: "自然療癒 (生活 XP)", desc: "置身於森林或海邊。讓神經系統接地。" },
+                { id: 'cook', title: "自煮滋養 (生活 XP)", desc: "為自己做一頓飯。與身體連結。" },
+                { id: 'read', title: "深度閱讀 (生活 XP)", desc: "為了樂趣而學習。純粹的知識攝取。" },
+                { id: 'offline', title: "完全離線 (生活 XP)", desc: "完全斷網 > 3 小時。享受平靜。" }
+                ]
+                }
+                }
+            },
+            zh: {
+                appTitle: "Lynn's 飛行甲板",
+                online: "連線中",
+                spatialAwareness: "空間感知",
+                systemProtocols: "系統協議",
+                tacticalDisplay: "戰術顯示",
+                signalFilter: "訊號過濾",
+                flightRecorder: "飛行紀錄",
+                focus: "專注負載",
+                totalXp: "總飛行里程",
+                career: "職涯里程",
+                energy: "生活能量",
+                load: "負載",
+                missionObjectives: "任務目標",
+                uplinkEstablished: "連線已建立",
+                noDirectives: "無進行中指令",
+                awaitingInput: "等待輸入...",
+                enterDirective: "輸入指令...",
+                interferenceLog: "干擾日誌",
+                signalClear: "訊號清晰",
+                patternDetected: "偵測到模式。請優化。",
+                systemReady: "系統就緒...",
+                manual: "手冊",
+                specs: "規格",
+                waypoints: "導航點",
+                startup: "啟動",
+                shutdown: "關閉",
+                currentPhase: "當前航段",
+                proXp: "專業 XP",
+                lifeXp: "生活 XP",
+                clickGuide: "點擊查看航段守則",
+                clearCompleted: "清除完成項",
+                archiveLogs: "封存",
+                quickActions: "快速行動",
+                patternBtn: "黑盒子",
+                aiCommsBtn: "AI-COMMS",
+                aiAdvisorTitle: "AI 戰略參謀",
+                aiWelcome: "連線已建立。請下達戰術指令。",
+                aiAnalyzeBtn: "請求戰術分析報告",
+                patternTitle: "黑盒子分析儀 (模式識別)",
+                patternSub: "將重複出現的訊號轉化為永久協議。若是結構性問題，請使用「戰略調整」。",
+                patternInputPlaceholder: "描述當下的煩躁或靈感...",
+                sopInputPlaceholder: "輸入 SOP 內容（例如：如果累了，休息15分鐘）",
+                patternAdd: "記錄訊號",
+                patternListTitle: "偵測到的模式 (若發生過請點 +1)",
+                patternProtocolTitle: "已建立的協議與戰略",
+                patternConvert: "轉化為協議",
+                patternResolve: "研究完成：建立協議",
+                patternDelete: "銷毀",
+                patternCount: "發生次數：",
+                patternThreshold: "達到閾值：請選擇處置層級",
+                patternTypeTactical: "戰術層級 (SOP)",
+                patternTypeStrategic: "戰略層級 (結構調整)",
+                patternTypeQuest: "探索任務 (我還不知道)",
+                patternRootCause: "核心衝突 / 根本原因:",
+                patternStrategy: "戰略調整 (長期指令):",
+                questPrefix: "⚔️ 探索任務：",
+                initialLog: "首次偵測訊號",
+                incubatingLabel: "孵化中 (研究中)",
+                questComplete: "探索完成",
+                questPaused: "探索暫停",
+                questDropped: "探索終止",
+                questActive: "探索進行中",
+                btnAIAnalyze: "✨ AI 分析",
+                analyzing: "運算中...",
+                systemDefs: {
+                    blackbox: { title: "黑盒子 (Black Box)", subtitle: "模式識別 (Pattern)", keyword: "進化 (Evolution)", desc: "重複發生的事 (3次以上)。用於優化流程、建立SOP。" },
+                    waypoints: { title: "導航點 (Waypoints)", subtitle: "單點標記 (Coordinates)", keyword: "回憶 (Memory)", desc: "單次發生的體驗。用於收藏美好、標記地雷。" }
+                },
+                patternInputHelp: "初次紀錄：只需標記核心情緒或事件。單點只是雜訊，重複三次才是模式。",
+                waypointsTitle: "航行日誌 (Waypoints & Beacons)",
+                waypointsSub: "旅遊導航標記 與 戀愛能量信標。",
+                waypointTravel: "旅遊雷達 (Map)",
+                waypointLove: "戀愛信標 (Fuel)",
+                waypointHeaderTravel: "新座標登錄",
+                waypointHeaderLove: "訊號捕捉",
+                waypointInputTravel: "輸入地點名稱...",
+                waypointInputLove: "輸入關鍵時刻或舉動...",
+                waypointCommentTravel: "那天的旅程做了什麼？那個放鬆的自己感覺如何？",
+                waypointCommentLove: "當下的感覺是什麼？",
+                waypointLabelLoc: "地點",
+                waypointLabelStimulus: "觸發事件",
+                waypointLabelCountry: "區域/國家",
+                waypointLabelFeel: "旅程與感受",
+                waypointLabelResonance: "當下共鳴",
+                waypointCountryPlaceholder: "例如: 🇯🇵 Tokyo",
+                btnGood: "推薦 (綠區)",
+                btnBad: "避雷 (紅區)",
+                btnRecord: "捕捉訊號",
+                addRetro: "+ 寫下新觀點",
+                retroPlaceholder: "事後回顧：現在怎麼看這件事？",
+                dateLabel: "日期 (若為補登請選擇):",
+                closeCase: "關閉案件",
+                close: "關閉",
+                addContext: "+1 並記錄",
+                confirmLog: "確認記錄",
+                contextPlaceholder: "這次為什麼發生？(情境)",
+                caseHistory: "案情歷程 (證據):",
+                questInfo: "這將在你的任務列表中建立一個<strong>探索任務</strong>，並將此模式移至孵化區。現在不需要急著解決。",
+                btnSaveSOP: "儲存 SOP",
+                btnDeployStrategy: "部署戰略",
+                btnCreateQuest: "建立探索任務",
+                labelStrategic: "戰略指令",
+                labelSOP: "SOP 已建立",
+                labelRootCause: "根本原因:",
+                labelOrigin: "來源:",
+                emptySignals: "目前無活躍訊號。",
+                emptyProtocols: "尚未建立任何協議。",
+                zoneConfigTitle: "空間區塊配置",
+                zoneDesc: {
+                    functional: "書桌：最多 3 樣物品。保持淨空。",
+                    repair: "床鋪：修復區。禁止工作。",
+                    flow: "收納：1+1 備品。可視化。",
+                    aesthetic: "靈魂：暖光。儀式感。"
+                },
+                hudLabels: {
+                    lEng: "左引擎：職涯",
+                    status: "飛行狀態：軌道巡航",
+                    rEng: "右引擎：生活",
+                    thrustA: "推力 A",
+                    thrustB: "推力 B"
+                },
+                actionLabels: {
+                retreat: "戰術撤退", reset: "空間重置", sop: "SOP 建立", no: "拒絕社交",
+                sop_adv: "SOP 升級", data: "資料整理", deep: "深度工作", english: "英文模式",
+                portfolio: "作品集", network: "建立連結", saving: "財務檢視", research: "北歐研究",
+                nature: "自然療癒", cook: "自煮滋養", read: "深度閱讀", offline: "完全離線"
+                },
+                actionFeedback: {
+                retreat: "護盾開啟。能量已保護 (+生活 XP)",
+                reset: "空間淨空。秩序已恢復 (+生活 XP)",
+                sop: "系統升級。知識已存檔 (+專業 XP)",
+                no: "邊界設立。電力已節省 (+生活 XP)",
+                sop_adv: "進階協議已建立 (+專業 XP)",
+                data: "混亂已整理。清晰度提升 (+專業 XP)",
+                deep: "深度潛航完成。核心強化 (+專業 XP)",
+                english: "語言矩陣升級 (+專業 XP)",
+                portfolio: "資產已建立。價值提升 (+專業 XP)",
+                network: "橋樑已搭建。連結確認 (+專業 XP)",
+                saving: "資源已鎖定。安全感提升 (+生活 XP)",
+                research: "地圖已更新。視野清晰 (+專業 XP)",
+                nature: "系統接地。修復模式 (+生活 XP)",
+                cook: "燃料合成。自我照顧 (+生活 XP)",
+                read: "智慧已上傳 (+生活 XP)",
+                offline: "完全斷線。平靜已恢復 (+生活 XP)"
+                },
+                phases: {
+                deepWork: "高空巡航 (深度工作)",
+                refuel: "空中加油 (休息充電)",
+                maneuver: "低空應變 (回應模式)",
+                rest: "停機歸位 (下班模式)"
+                },
+                status: {
+                optimal: "完成",
+                standby: "等待",
+                jammed: "卡關",
+                active: "進行中"
+                },
+                checklist: {
+                t1: { text: '燃料補給', subtext: '檢查水份攝取' },
+                t2: { text: '薦骨掃描', subtext: '確認能量存量' },
+                t3: { text: '防護罩開啟', subtext: '降噪耳機 / 音樂' },
+                t4: { text: '鎖定航向', subtext: '確認今日主線' },
+                l1: { text: '切斷訊號', subtext: '關閉通訊軟體' },
+                l2: { text: '跑道淨空', subtext: '桌面物理歸零' },
+                l3: { text: '機師彈射', subtext: '靈魂登出下班' },
+                },
+                modals: {
+                emergency: "緊急應變程序",
+                override: "控制權已覆蓋。當系統不穩定時執行以下動作。",
+                turbulence: "遭遇亂流 (情緒/混亂)",
+                turbulenceItems: [
+                { label: "開啟防護", desc: "戴上降噪耳機，物理隔絕。" },
+                { label: "戰術撤退", desc: "離開現場 15 分鐘。" },
+                { label: "無線電靜默", desc: "閉嘴，不解釋，不辯解。" }
+                ],
+                lowFuel: "燃料耗盡 (過勞/沒電)",
+                lowFuelItems: [
+                { label: "空中加油", desc: "立刻攝取水份與食物。" },
+                { label: "跑道淨空", desc: "整理桌面，恢復秩序。" },
+                { label: "強制休眠", desc: "回家躺平，關閉系統。" }
+                ],
+                specsTitle: "機體優化規格 (Lynn v4.6)",
+                specsSub: "基於 MG + 學者型 + 導航者人格的核心分析。",
+                specItems: [
+                { title: "核心引擎：MG 薦骨動力", icon: "Zap", color: "text-orange-500", desc: "非線性、爆發型能量。嚴禁強制啟動，需等待「回應」點火。適合短時間高強度衝刺，必須搭配頻繁的冷卻重置。" },
+                { title: "導航系統：學者型雷達", icon: "Map", color: "text-indigo-500", desc: "高度依賴「視覺化地圖」。需要「大地圖」提供安全感，但需要「開放領空」進行自由探索。邏輯與結構是系統安定的關鍵。" },
+                { title: "燃料系統：視覺化庫存", icon: "Eye", color: "text-cyan-500", desc: "視覺管理協議。「看不見 = 不存在」。採用「1+1」庫存策略（使用中+1備品）。零雜物 = 零焦慮 = 高效能。" },
+                { title: "裝甲護盾：4/6 高敏塗層", icon: "Shield", color: "text-emerald-500", desc: "高敏感防護罩。適合「低語境」環境（如北歐）。易受情緒滲透與噪音干擾。必須執行「定期撤退 (Retreat)」以修復護盾完整性。" },
+                { title: "主要任務：系統架構師", icon: "Server", color: "text-rose-500", desc: "將混亂轉化為秩序。核心職能：文件化 (Documentation)、後台運營 (Ops)、資料支援。非前線作戰單位，而是戰略骨幹。" }
+                ],
+                behaviorTitle: "系統行為診斷 (自我觀察回饋)",
+                behaviorItems: [
+                { obs: "對晨間日記/冥想毫無動力，雖是大眾推薦的好習慣。", analysis: "【引擎不相容】MG 引擎是「回應制」。面對空白紙張硬寫日記屬於「發起」，會導致引擎空轉。冥想要求關閉雷達，違反高敏偵測的天性。", fix: "改用「戰術板」：看著選項做反應（勾選/刪除），而非無中生有。" },
+                { obs: "被評價為「難以掌握/難相處」，但我只是實事求是。", analysis: "【導航者特質】這不是 Bug，是導航系統的「自動校正」功能。系統優先級：事實 > 人情。當發現邏輯錯誤時，會本能拒絕執行錯誤指令。", fix: "接受設定：你是「參謀/架構師」，本來就不適合當盲從的兵。" },
+                { obs: "看到解法但負責人不執行，或自己有方向卻沒能力做時，感到極度煩躁。", analysis: "【架構師的詛咒】你看得見「最佳路徑」，但現實（他人怠惰/技能落差）跟不上。這是「速度差」造成的摩擦。你討厭不負責，是因為這破壞了系統的完整性。", fix: "他人：練習「課題分離」，不替人負責，這才是對自己負責。自己：將「沒能力」的焦慮轉化為具體的「待學技能 (Quest)」，標記在待辦事項，不要用情緒內耗。" }
+                ],
+                phaseTitle: "飛行節奏導航 (Flight Rhythm)",
+                phaseSub: "MG 學者型人格的每日能量管理守則",
+                phases: [
+                { id: "deepWork", time: "09:00 - 12:00", title: "高空巡航 (深度工作)", color: "text-emerald-500", icon: "Sun", desc: "黃金時段。大腦最乾淨、邏輯最強。", dos: ["資料分析", "系統建構", "策略規劃", "複雜文件"], donts: ["開會", "社交", "行政雜事", "情緒勞動"] },
+                { id: "refuel", time: "12:00 - 14:00", title: "空中加油 (能量恢復)", color: "text-amber-500", icon: "Coffee", desc: "System cooling period. Disengage main thrusters.", dos: ["獨自吃飯", "散步/自然", "安靜", "無輸入模式"], donts: ["社交午餐", "回答問題", "深度思考"] },
+                { id: "maneuver", time: "14:00 - 16:00", title: "低空應變 (回應模式)", color: "text-cyan-500", icon: "Activity", desc: "Secondary depth.適合例行公事與維護作業。", dos: ["回覆郵件/訊息", "例行報告", "資料清洗", "進度追蹤"], donts: ["啟動大型新專案", "高風險決策"] },
+                { id: "rest", time: "16:00 +", title: "停機歸位 (系統關閉)", color: "text-indigo-500", icon: "Moon", desc: "完全關機。回到基地修復。", dos: ["空間 Reset", "料理/滋養", "個人研究", "睡眠"], donts: ["工作訊息", "煩惱明天", "藍光刺激"] }
+                ],
+                spatialTitle: "生活空間佈局指南",
+                spatialSub: "Apple 風格 × 可視化 × 備品 1+1",
+                spatialPrinciples: [
+                { title: "可視化原則", desc: "看不到＝不存在。抽屜一拉即見全貌，不需翻找記憶。" },
+                { title: "1+1 備品系統", desc: "一份使用中，一份備品。不囤貨，保持流動與新鮮。" },
+                { title: "Apple 空間感", desc: "80% 留白，20% 物件。桌面只留必要，降低視覺雜訊。" },
+                { title: "零阻力動線", desc: "物品必須在「手伸出去就拿到」的地方。" }
+                ],
+                milestoneTitle: "整合導航圖 (XP + Skills)",
+                milestoneSub: "XP 是燃料，技能是推進器。準備度決定階段。",
+                xpDefinitions: {
+                career: { title: "職涯里程 (Career XP) = 硬實力籌碼", desc: "滿條代表：作品集完成、英文文件力達標。這意味著「你可以買機票了」，你有足夠的專業去申請北歐碩士或後台工作。" },
+                life: { title: "生活能量 (Life XP) = 內在護盾", desc: "滿條代表：神經系統修復完畢。你的空間像 Apple Store 一樣乾淨，你的心像北歐一樣安靜。以前會讓你崩潰的情緒勒索，現在完全傷不到你。" }
+                },
+                flightPath: [
+                { id: "reset", year: "2026", phase: "第一階段：整頓 (RESET)", xpMin: 0, xpMax: 3000, theme: "清空 • 秩序 • 打底", goal: "建立「後台支援能力」的基礎。", unlocksText: "戰術行動解鎖：", skills: [
+                { name: "文件化能力", desc: "SOP 撰寫, 流程圖繪製, Notion 架構。" },
+                { name: "空間管理", desc: "可視化收納系統, 備品 1+1 原則。" },
+                { name: "職場英文", desc: "專業 Email / 會議記錄 (基礎)。" }
+                ] },
+                { id: "build", year: "2027", phase: "第二階段：累積 (BUILD)", xpMin: 3000, xpMax: 8000, theme: "專業成形 • 數據素養", goal: "轉型為「資料/系統」專業人員。", unlocksText: "戰術行動解鎖：", skills: [
+                { name: "數據素養", desc: "Excel (樞紐/函數), Power BI 基礎儀表板。" },
+                { name: "流程運營", desc: "BPMN 流程圖, 流程優化分析。" },
+                { name: "作品集", desc: "產出 3 份核心作品 (SOP, 流程分析, 數據報表)。" }
+                ] },
+                { id: "transition", year: "2028-2029", phase: "第三階段：轉場 (TRANSITION)", xpMin: 8000, xpMax: 12000, theme: "申請 • 身份轉換", goal: "取得北歐入場券 (Offer)。", unlocksText: "戰術行動解鎖：", skills: [
+                { name: "申請準備", desc: "CV 優化, 動機信 (Motivation Letter)。" },
+                { name: "北歐研究", desc: "學校選系, 簽證/移民法規研究。" },
+                { name: "財務規劃", desc: "移居預算最終確認。" }
+                ] },
+                { id: "landing", year: "2030+", phase: "第四階段：落地 (LANDING)", xpMin: 12000, xpMax: 99999, theme: "穩定 • 第二人生", goal: "安靜、穩定的北歐生活。", unlocksText: "戰術行動解鎖：", skills: [
+                { name: "文化適應", desc: "挪威語 A1, 當地文化規範。" },
+                { name: "在地連結", desc: "建立在地專業連結網。" }
+                ] }
+                ],
+                actionTitle: "行動定義卡 (標準書)",
+                actionSub: "什麼時候可以按？ 不要有壓力，只要有感就好。",
+                actionsDef: {
+                reset: [
+                { id: 'retreat', title: "戰術撤退 (生活 XP)", desc: "物理/數位斷聯 > 15 分鐘。標準：心跳恢復平穩，噪音被過濾。" },
+                { id: 'reset', title: "空間重置 (生活 XP)", desc: "恢復「原廠設定」。標準：桌面看起來像 Apple Store 展示桌（無雜物）。" },
+                { id: 'sop', title: "SOP 建立 (專業 XP)", desc: "外部化大腦。標準：為重複做過 >2 次的任務建立文件/清單。下次做這件事＝零腦力。" },
+                { id: 'no', title: "拒絕社交 (生活 XP)", desc: "邊界防禦。標準：對消耗你的人說「不」或「晚點」，且沒有罪惡感。" }
+                ],
+                build: [
+                { id: 'sop_adv', title: "SOP 升級 (專業 XP)", desc: "進階流程優化。繪製複雜流程圖，找出卡點並提出解決方案。" },
+                { id: 'data', title: "資料整理 (專業 XP)", desc: "資料清洗與結構化。Excel/Airtable 整理 > 30 分鐘。" },
+                { id: 'deep', title: "深度工作 (專業 XP)", desc: "3小時無干擾工作區塊。專注於單一核心產出。" },
+                { id: 'english', title: "英文模式 (專業 XP)", desc: "全英文完成一項任務（閱讀、寫作或思考）。" }
+                ],
+                transition: [
+                { id: 'portfolio', title: "作品集 (專業 XP)", desc: "將過去的成果轉化為可展示的案例。新增一個 Case Study。" },
+                { id: 'network', title: "建立連結 (專業 XP)", desc: "與北歐/專業領域人士進行有意義的互動（非閒聊）。" },
+                { id: 'saving', title: "財務檢視 (生活 XP)", desc: "檢視移居基金進度。確認財務安全網。" },
+                { id: 'research', title: "北歐研究 (專業 XP)", desc: "研究目標學校、職缺或簽證細節。" }
+                ],
+                landing: [
+                { id: 'nature', title: "自然療癒 (生活 XP)", desc: "置身於森林或海邊。讓神經系統接地。" },
+                { id: 'cook', title: "自煮滋養 (生活 XP)", desc: "為自己做一頓飯。與身體連結。" },
+                { id: 'read', title: "深度閱讀 (生活 XP)", desc: "為了樂趣而學習。純粹的知識攝取。" },
+                { id: 'offline', title: "完全離線 (生活 XP)", desc: "完全斷網 > 3 小時。享受平靜。" }
+                ]
+                }
+                }
+            }
+        };
+
+        // --- Reusable Components ---
+        const Toast = ({ message, onClose, theme }) => {
+            useEffect(() => {
+                const timer = setTimeout(onClose, 3000);
+                return () => clearTimeout(timer);
+            }, [onClose]);
+            if (!message) return null;
+            return (
+                <div className="fixed top-20 left-1/2 transform -translate-x-1/2 z-50 animate-in fade-in slide-in-from-top-4">
+                    <div className={`${theme.panel} ${theme.panelBorder} border px-4 py-2 rounded-full shadow-lg flex items-center gap-2 backdrop-blur-md`}>
+                        {message.includes("Career") || message.includes("專業") ? (
+                            <Award size={16} className="text-orange-500" />
+                        ) : (
+                            <Shield size={16} className="text-emerald-500" />
+                        )}
+                        <span className={`text-xs font-bold ${theme.textMain}`}>{message}</span>
+                    </div>
+                </div>
+            );
+        };
+
+        const DetailModal = ({ title, color, children, onClose, theme }) => (
+            <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-6 animate-fade-in">
+                <div className={`w-full max-w-4xl max-h-[90vh] ${theme.modalBg} border ${theme.modalBorder} rounded-2xl shadow-[0_0_50px_rgba(0,0,0,0.5)] flex flex-col relative overflow-hidden transition-colors duration-300`}>
+                    <div className={`p-6 border-b ${theme.modalBorder} flex justify-between items-center bg-black/5`}>
+                        <h2 className={`text-2xl font-bold font-mono uppercase tracking-widest ${color === 'rose' ? 'text-rose-500' : 'text-indigo-500'}`}>{title}</h2>
+                        <button onClick={onClose} className={`${theme.textDim} hover:${theme.textMain} transition-colors`}>
+                            <X size={24} />
+                        </button>
+                    </div>
+                    <div className={`p-8 overflow-y-auto custom-scrollbar ${theme.textMain}`}>
+                        {children}
+                    </div>
+                </div>
+            </div>
+        );
+
+        const Panel = ({ children, className = "", title, icon: Icon, actions, theme, onClick }) => (
+            <div onClick={onClick} className={`rounded-xl border ${theme.panelBorder} ${theme.panel} backdrop-blur-sm flex flex-col relative overflow-hidden transition-all duration-300 ${className} ${onClick ? 'cursor-pointer hover:border-cyan-500/50 hover:shadow-[0_0_15px_rgba(6,182,212,0.1)]' : ''}`}>
+                <div className="absolute inset-0 bg-[linear-gradient(rgba(13,148,136,0.02)_1px,transparent_1px),linear-gradient(90deg,rgba(13,148,136,0.02)_1px,transparent_1px)] bg-[size:20px_20px] pointer-events-none opacity-50"></div>
+                {(title || Icon) && (
+                    <div className={`flex items-center justify-between px-4 py-3 border-b ${theme.panelBorder} bg-black/5 z-10`}>
+                        <div className="flex items-center gap-2">
+                            {Icon && <Icon size={16} className="text-cyan-500" />}
+                            <h3 className={`text-xs font-bold uppercase tracking-widest ${theme.textDim}`}>{title}</h3>
+                        </div>
+                        {actions && <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>{actions}</div>}
+                    </div>
+                )}
+                <div className="relative z-10 flex-1 overflow-hidden flex flex-col">
+                    {children}
+                </div>
+                <div className="absolute top-0 left-0 w-2 h-2 border-t border-l border-cyan-500/30"></div>
+                <div className="absolute top-0 right-0 w-2 h-2 border-t border-r border-cyan-500/30"></div>
+                <div className="absolute bottom-0 left-0 w-2 h-2 border-b border-l border-cyan-500/30"></div>
+                <div className="absolute bottom-0 right-0 w-2 h-2 border-b border-r border-cyan-500/30"></div>
+            </div>
+        );
+
+        const Gauge = ({ label, value, max = 100, unit, color = "cyan", theme }) => {
+            const percentage = Math.min((value / max) * 100, 100);
+            const strokeDash = 188.5;
+            const offset = strokeDash - (percentage / 100) * strokeDash;
+            const colors = {
+                cyan: 'text-cyan-400',
+                emerald: 'text-emerald-400',
+                amber: 'text-amber-400',
+                rose: 'text-rose-400',
+                indigo: 'text-indigo-400'
+            };
+            return (
+                <div className="flex flex-col items-center justify-center relative group">
+                    <div className="relative w-24 h-24 flex items-center justify-center">
+                        <svg className="w-full h-full transform -rotate-90">
+                            <circle cx="48" cy="48" r="30" stroke="currentColor" strokeWidth="4" fill="transparent" className={`${theme.gaugeTrack} transition-colors duration-300`} />
+                            <circle cx="48" cy="48" r="30" stroke="currentColor" strokeWidth="4" fill="transparent" strokeDasharray={strokeDash} strokeDashoffset={offset} className={`${colors[color]} transition-all duration-1000 ease-out shadow-[0_0_10px_currentColor]`} />
+                        </svg>
+                        <div className="absolute inset-0 flex flex-col items-center justify-center">
+                            <span className={`text-lg font-bold font-mono ${theme.textMain}`}>{value}</span>
+                            <span className={`text-[10px] uppercase ${theme.textDim}`}>{unit}</span>
+                        </div>
+                    </div>
+                    <span className={`text-[10px] font-bold uppercase tracking-wider ${theme.textDim}`}>{label}</span>
+                </div>
+            );
+        };
+
+        const SciFiButton = ({ icon: Icon, label, active, onClick, color = "cyan", danger, theme }) => {
+            const baseClasses = "relative px-2 py-1 rounded border flex items-center gap-1 transition-all duration-200 uppercase text-[9px] font-bold tracking-wider group overflow-hidden w-full justify-center";
+            const activeClasses = danger
+            ? "bg-rose-500/20 border-rose-500 text-rose-500 shadow-[0_0_15px_rgba(244,63,94,0.3)]"
+            : `bg-${color}-500/20 border-${color}-500 text-${color}-500 shadow-[0_0_15px_rgba(6,182,212,0.3)]`;
+            return (
+                <button onClick={onClick} className={`${baseClasses} ${active ? activeClasses : theme.buttonInactive}`} >
+                    {Icon && <Icon size={12} className={active ? "animate-pulse" : ""} />}
+                    <span>{label}</span>
+                    {active && <div className={`absolute inset-0 bg-${danger ? 'rose' : color}-400/5 animate-scan`}></div>}
+                </button>
+            );
+        };
+
+        // --- Features ---
+        const RadarWidget = ({ phase, t, theme }) => {
+            const getStatus = () => {
+                if (phase === 'deepWork') return { text: t.phases?.deepWork, color: 'text-emerald-500' };
+                if (phase === 'refuel') return { text: t.phases?.refuel, color: 'text-amber-500' };
+                if (phase === 'maneuver') return { text: t.phases?.maneuver, color: 'text-cyan-500' };
+                return { text: t.phases?.rest, color: theme.textDim };
+            };
+            const status = getStatus();
+            return (
+                <div className="flex flex-col items-center justify-center h-full p-4 pointer-events-none">
+                    <div className="relative w-32 h-32 mb-4">
+                        <div className={`absolute inset-0 rounded-full border ${theme.radarBorder} ${theme.radarBg} shadow-[0_0_20px_rgba(6,182,212,0.1)] overflow-hidden transition-colors duration-300`}>
+                            <div className={`absolute inset-0 border ${theme.radarGrid} rounded-full scale-75`}></div>
+                            <div className={`absolute inset-0 border ${theme.radarGrid} rounded-full scale-50`}></div>
+                            <div className={`absolute w-full h-[1px] ${theme.radarBg === 'bg-white' ? 'bg-slate-200' : 'bg-slate-800'} top-1/2`}></div>
+                            <div className={`absolute h-full w-[1px] ${theme.radarBg === 'bg-white' ? 'bg-slate-200' : 'bg-slate-800'} left-1/2`}></div>
+                            <div className="absolute inset-0 bg-gradient-to-r from-transparent via-cyan-500/20 to-transparent w-1/2 h-full left-1/2 origin-left animate-[spin_4s_linear_infinite]"></div>
+                            <div className="absolute top-1/4 right-1/4 w-2 h-2 bg-rose-500 rounded-full animate-pulse shadow-[0_0_8px_rgba(244,63,94,1)]"></div>
+                        </div>
+                    </div>
+                    <div className="text-center">
+                        <div className={`text-[10px] uppercase tracking-widest mb-1 ${theme.textDim}`}>{t.currentPhase}</div>
+                        <div className={`text-xs font-bold font-mono ${status.color} animate-pulse`}>
+                            [{status.text}]
+                        </div>
+                        <div className={`text-[9px] mt-2 ${theme.textDim} opacity-60 flex items-center justify-center gap-1`}>
+                            <BoxSelect size={10} /> {t.clickGuide}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const ChecklistModule = ({ userId, t, theme }) => {
+            const [mode, setMode] = useState('takeoff');
+            const [checkedItems, setCheckedItems] = useState({
+                t1: false, t2: false, t3: false, t4: false,
+                l1: false, l2: false, l3: false
+            });
+            useEffect(() => {
+                const saved = localStorage.getItem('flight_checklist_status_v1');
+                const savedDate = localStorage.getItem('flight_checklist_date');
+                const today = new Date().toDateString();
+                if (saved && savedDate === today) {
+                    setCheckedItems(JSON.parse(saved));
+                } else {
+                    localStorage.setItem('flight_checklist_date', today);
+                }
+            }, []);
+            const toggleCheck = (id) => {
+                const newStatus = { ...checkedItems, [id]: !checkedItems[id] };
+                setCheckedItems(newStatus);
+                localStorage.setItem('flight_checklist_status_v1', JSON.stringify(newStatus));
+            };
+            const modeKeys = {
+                takeoff: ['t1', 't2', 't3', 't4'],
+                landing: ['l1', 'l2', 'l3']
+            };
+            return (
+                <div className="flex flex-col h-full w-full">
+                    <div className={`flex p-1 rounded-lg mb-4 border transition-colors duration-300 ${theme.checklistBg} ${theme.checklistBorder} shrink-0`}>
+                        <button onClick={() => setMode('takeoff')} className={`flex-1 flex items-center justify-center gap-2 py-2 rounded text-xs font-bold uppercase tracking-wider transition-all ${mode === 'takeoff' ? 'bg-cyan-500/20 text-cyan-500' : `${theme.textDim} hover:${theme.textMain}`}`}>
+                            <PlaneTakeoff size={14} /> {t.startup}
+                        </button>
+                        <button onClick={() => setMode('landing')} className={`flex-1 flex items-center justify-center gap-2 py-2 rounded text-xs font-bold uppercase tracking-wider transition-all ${mode === 'landing' ? 'bg-indigo-500/20 text-indigo-500' : `${theme.textDim} hover:${theme.textMain}`}`}>
+                            <PlaneLanding size={14} /> {t.shutdown}
+                        </button>
+                    </div>
+                    <div className="flex-1 space-y-2 overflow-y-auto pr-1 custom-scrollbar">
+                        {modeKeys[mode].map(key => {
+                            const itemData = t.checklist?.[key] || { text: 'Loading', subtext: '...' };
+                            const isChecked = checkedItems[key];
+                            return (
+                                <div key={key} onClick={() => toggleCheck(key)} className={`p-3 rounded border transition-all cursor-pointer flex items-center gap-3 group relative overflow-hidden ${ isChecked ? `${theme.checklistItemBg} ${theme.checklistBorder} opacity-50` : `${theme.checklistItemBg} hover:${theme.checklistBg} ${mode === 'takeoff' ? 'border-cyan-500/30 hover:border-cyan-500/60' : 'border-indigo-500/30 hover:border-indigo-500/60'}` }`}>
+                                    <div className={`w-4 h-4 rounded-sm border flex items-center justify-center transition-colors ${ isChecked ? 'bg-emerald-500/20 border-emerald-500 text-emerald-500' : `${theme.checklistIconBg} group-hover:${theme.panelBorder}` }`}>
+                                        {isChecked && <CheckSquare size={10} />}
+                                    </div>
+                                    <div className="flex-1">
+                                        <div className={`text-xs font-bold font-mono ${isChecked ? 'text-emerald-500 line-through' : theme.textMain}`}>
+                                            {itemData.text}
+                                        </div>
+                                        <div className={`text-[10px] uppercase ${theme.textDim}`}>{itemData.subtext}</div>
+                                    </div>
+                                    <div className={`w-1 h-full absolute left-0 top-0 ${isChecked ? 'bg-emerald-500' : mode === 'takeoff' ? 'bg-cyan-500' : 'bg-indigo-500'} opacity-50`}></div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            );
+        };
+
+        const TacticalHUD = ({ tasks, onAddTask, onUpdateTask, onDeleteTask, onClearCompleted, t, theme }) => {
+            const [input, setInput] = useState('');
+            const cycleStatus = (task) => {
+                let newStatus = 'pending';
+                if (task.status === 'pending') newStatus = 'done';
+                else if (task.status === 'done') newStatus = 'waiting';
+                else if (task.status === 'waiting') newStatus = 'noise';
+                else if (task.status === 'noise') newStatus = 'pending';
+                onUpdateTask(task.id, { status: newStatus });
+            };
+            const getStatusConfig = (task) => {
+                const isQuest = task.tag === 'research' || (task.text && task.text.startsWith('⚔️'));
+                if (isQuest) {
+                    switch(task.status) {
+                        case 'done': return { icon: Scroll, color: 'text-emerald-500', border: 'border-emerald-500/50', bg: 'bg-emerald-500/10', label: t.questComplete };
+                        case 'waiting': return { icon: Scroll, color: 'text-amber-500', border: 'border-amber-500/50', bg: 'bg-amber-500/10', label: t.questPaused };
+                        case 'noise': return { icon: Scroll, color: 'text-rose-500', border: 'border-rose-500/50', bg: 'bg-rose-500/10', label: t.questDropped };
+                        default: return { icon: Scroll, color: 'text-indigo-400', border: 'border-indigo-500/50', bg: 'bg-indigo-500/10', label: t.questActive };
+                    }
+                }
+                switch(task.status) {
+                    case 'done': return { icon: CheckCircle, color: 'text-emerald-500', border: 'border-emerald-500/30', bg: 'bg-emerald-500/10', label: t.status?.optimal };
+                    case 'waiting': return { icon: PauseCircle, color: 'text-amber-500', border: 'border-amber-500/30', bg: 'bg-amber-500/10', label: t.status?.standby };
+                    case 'noise': return { icon: AlertCircle, color: 'text-rose-500', border: 'border-rose-500/30', bg: 'bg-rose-500/10', label: t.status?.jammed };
+                    default: return { icon: Crosshair, color: 'text-cyan-500', border: 'border-cyan-500/30', bg: 'bg-cyan-500/10', label: t.status?.active };
+                }
+            };
+            const sortedTasks = [...tasks].sort((a, b) => {
+                if (a.tag === 'research' && b.tag !== 'research' && a.status !== 'done') return -1;
+                if (b.tag === 'research' && a.tag !== 'research' && b.status !== 'done') return 1;
+                const statusOrder = { 'noise': 1, 'waiting': 2, 'pending': 3, 'done': 4 };
+                return (statusOrder[a.status] || 99) - (statusOrder[b.status] || 99);
+            });
+            const completedCount = tasks.filter(t => t.status === 'done').length;
+            return (
+                <div className="flex flex-col h-full relative">
+                    <div className="absolute inset-0 bg-[linear-gradient(rgba(0,0,0,0)_2px,rgba(0,0,0,0.5)_4px)] bg-[size:100%_4px] pointer-events-none z-0 opacity-10"></div>
+                    <div className="flex justify-between items-end mb-4 px-1 z-10 shrink-0">
+                        <div className={`text-xs font-bold uppercase tracking-widest flex items-center gap-2 ${theme.textDim}`}>
+                            <List size={14} className="text-cyan-500"/> {t.missionObjectives}
+                        </div>
+                        {completedCount > 0 ? (
+                            <button onClick={onClearCompleted} className="flex items-center gap-1 text-[10px] font-mono text-rose-400 bg-rose-500/10 px-2 py-0.5 rounded border border-rose-500/30 hover:bg-rose-500/20 transition-colors">
+                                <Eraser size={10} /> {t.clearCompleted} ({completedCount})
+                            </button>
+                        ) : (
+                            <div className="text-[10px] font-mono text-emerald-500 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/30">
+                                {t.uplinkEstablished}
+                            </div>
+                        )}
+                    </div>
+                    <div className="flex-1 overflow-y-auto space-y-2 pr-2 custom-scrollbar z-10">
+                        {sortedTasks.length === 0 && (
+                            <div className={`h-full flex flex-col items-center justify-center font-mono text-xs ${theme.textDim}`}>
+                                <p>{t.noDirectives}</p>
+                                <p className="opacity-50 mt-1">{t.awaitingInput}</p>
+                            </div>
+                        )}
+                        {sortedTasks.map(task => {
+                            const config = getStatusConfig(task);
+                            const Icon = config.icon;
+                            const isQuest = task.tag === 'research' || (task.text && task.text.startsWith('⚔️'));
+                            return (
+                                <div key={task.id} onClick={() => cycleStatus(task)} className={`relative p-3 rounded border flex items-center justify-between group cursor-pointer transition-all ${config.bg} ${config.border} ${theme.checklistItemBg} ${isQuest ? 'hover:shadow-[0_0_15px_rgba(99,102,241,0.2)]' : ''}`}>
+                                    <div className="flex items-center gap-3">
+                                        <Icon size={16} className={config.color} />
+                                        <span className={`text-sm font-mono ${task.status === 'done' ? `${theme.textDim} line-through` : isQuest ? 'text-indigo-300 font-bold' : theme.textMain} group-hover:${theme.textHighlight} transition-colors`}>{task.text}</span>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <span className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-black/5 ${config.color} border border-black/5`}>{config.label}</span>
+                                        <button onClick={(e) => { e.stopPropagation(); onDeleteTask(task.id); }} className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-500 transition-opacity">
+                                            <Trash2 size={14} />
+                                        </button>
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                    <div className="mt-4 relative z-10 shrink-0">
+                        <div className={`flex items-center gap-2 ${theme.inputBg} ${theme.inputBorder} rounded px-3 py-2 border focus-within:border-cyan-500/50 focus-within:shadow-[0_0_15px_rgba(6,182,212,0.1)] transition-all`}>
+                            <span className="text-cyan-500 font-mono">{'>'}</span>
+                            <input type="text" value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && input.trim()) { onAddTask(input); setInput(''); } }} placeholder={t.enterDirective} className={`flex-1 bg-transparent border-none focus:outline-none ${theme.textMain} font-mono text-sm placeholder:${theme.textDim}`} />
+                            <Plus size={16} className={`${theme.textDim} cursor-pointer hover:text-cyan-400`} onClick={() => { if (input.trim()) { onAddTask(input); setInput(''); } }} />
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const SignalFilter = ({ tasks, t, theme }) => {
+            const noiseItems = tasks.filter(t => t.status === 'noise');
+            return (
+                <div className="h-full flex flex-col">
+                    <div className="flex-1 border border-rose-500/20 rounded-lg p-2 overflow-y-auto custom-scrollbar bg-rose-500/5">
+                        {noiseItems.length === 0 ? (
+                            <div className="h-full flex items-center justify-center text-[10px] text-rose-500/50 font-mono uppercase">
+                                {t.signalClear}
+                            </div>
+                        ) : (
+                            <div className="space-y-1">
+                                {noiseItems.map(item => (
+                                    <div key={item.id} className="flex gap-2 items-start p-1.5 border-b border-rose-500/10 last:border-0">
+                                        <span className="text-rose-500 text-[10px] mt-0.5">⚠</span>
+                                        <div>
+                                            <div className="text-rose-400 text-xs font-mono">{item.text}</div>
+                                            <div className="text-[9px] text-rose-500/70">{t.patternDetected}</div>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+
+        const LogConsole = ({ history, onClearHistory, onDeleteLogEntry, t, theme }) => {
+            const scrollRef = useRef(null);
+            useEffect(() => {
+                if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+            }, [history]);
+            return (
+                <div className="h-full flex flex-col font-mono text-xs relative">
+                    <div className="absolute top-0 right-0 z-10 p-1">
+                        <button onClick={onClearHistory} className="text-[9px] text-slate-500 hover:text-rose-400 flex items-center gap-1 opacity-50 hover:opacity-100 transition-opacity" title={t.archiveLogs}>
+                            <Eraser size={10} />
+                        </button>
+                    </div>
+                    <div className={`flex-1 border ${theme.panelBorder} ${theme.logBg} rounded p-2 overflow-y-auto custom-scrollbar transition-colors duration-300`} ref={scrollRef}>
+                        {history.length === 0 && <span className={theme.textDim}>{t.systemReady}</span>}
+                        {history.slice().reverse().map((entry, i) => (
+                            <div key={i} className="mb-1 flex gap-2 group items-center">
+                                <button onClick={() => onDeleteLogEntry(entry)} className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-rose-500 transition-opacity mr-1" title="Delete Entry (Undo)">
+                                    <X size={10} />
+                                </button>
+                                <span className={theme.textDim}>[{new Date(entry.timestamp).toLocaleTimeString([], {hour12: false, hour: '2-digit', minute:'2-digit'})}]</span>
+                                <span className="text-cyan-500">{entry.text}</span>
+                                <span className="text-emerald-500 ml-auto">{entry.points}</span>
+                            </div>
+                        ))}
+                        <div className="animate-pulse text-cyan-500">_</div>
+                    </div>
+                </div>
+            );
+        };
+
+        const QuickActions = ({ currentPhaseId, onTrigger, onShowInfo, t, theme }) => {
+            const actionsList = PHASE_ACTIONS[currentPhaseId] || PHASE_ACTIONS.reset;
+            return (
+                <div className="h-full flex flex-col">
+                    <div className="flex justify-between items-center mb-1 px-1 shrink-0">
+                        <span className={`text-[9px] font-bold uppercase ${theme.textDim}`}>{t.quickActions}</span>
+                        <button onClick={onShowInfo} className="text-slate-500 hover:text-cyan-400 transition-colors">
+                            <HelpCircle size={10} />
+                        </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 shrink-0">
+                        {actionsList.map((action, i) => (
+                            <button key={i} onClick={() => onTrigger(action.id, action.xp, t.actionLabels?.[action.id])} className={`border rounded flex flex-row items-center justify-between px-2 py-1.5 transition-all group ${theme.buttonInactive} hover:border-${action.color}-500 hover:text-${action.color}-500`}>
+                                <div className="flex items-center gap-2">
+                                    <div className={`group-hover:scale-110 transition-transform text-${action.color}-500`}>
+                                        {typeof action.icon === 'function' ? action.icon({ size: 14 }) : <action.icon size={14} />}
+                                    </div>
+                                    <span className="text-[9px] font-bold">{t.actionLabels?.[action.id]}</span>
+                                </div>
+                                <span className={`text-[8px] text-${action.color}-500 ml-1`}>+{action.xp}</span>
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            );
+        };
+
+        const PatternAnalysis = ({ userId, t, theme, db, appId, mockData, mockProtocols }) => {
+            const isDark = theme.bg.includes('slate-950'); 
+            const [patterns, setPatterns] = useState([]);
+            const [protocols, setProtocols] = useState([]);
+            const [input, setInput] = useState('');
+            const [activePatternId, setActivePatternId] = useState(null);
+            const [incrementPatternId, setIncrementPatternId] = useState(null);
+            const [incrementNote, setIncrementNote] = useState(''); 
+            const [analysisType, setAnalysisType] = useState('tactical');
+            const [protocolInput, setProtocolInput] = useState('');
+            const [rootCauseInput, setRootCauseInput] = useState('');
+            const [strategyInput, setStrategyInput] = useState('');
+            const [analyzing, setAnalyzing] = useState(false);
+            
+            useEffect(() => {
+                if (!userId || !db) {
+                    if (mockData) setPatterns(mockData);
+                    return;
+                }
+                const q = query(collection(db, 'artifacts', appId, 'users', userId, 'patterns'));
+                const unsubscribe = onSnapshot(q, (snapshot) => {
+                    const loaded = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                    setPatterns(loaded.sort((a, b) => b.count - a.count));
+                }, () => { if(mockData) setPatterns(mockData); });
+                return () => unsubscribe();
+            }, [userId, db, mockData]);
+
+            useEffect(() => {
+                if (!userId || !db) {
+                    if(mockProtocols) setProtocols(mockProtocols);
+                    return;
+                }
+                const q = query(collection(db, 'artifacts', appId, 'users', userId, 'protocols'));
+                const unsubscribe = onSnapshot(q, (snapshot) => {
+                    const loaded = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                    setProtocols(loaded);
+                }, () => { if(mockProtocols) setProtocols(mockProtocols); });
+                return () => unsubscribe();
+            }, [userId, db, mockProtocols]);
+
+            const addPattern = async () => {
+                if (!input.trim() || !userId) return;
+                const timestamp = new Date().toISOString();
+                if(db) {
+                    await addDoc(collection(db, 'artifacts', appId, 'users', userId, 'patterns'), {
+                        text: input, count: 1, logs: [{ timestamp, note: t.initialLog }], status: 'active', createdAt: serverTimestamp()
+                    });
+                }
+                setInput('');
+            };
+
+            const handleIncrementClick = (id) => {
+                if (incrementPatternId === id) {
+                    setIncrementPatternId(null);
+                    setIncrementNote('');
+                } else {
+                    setIncrementPatternId(id);
+                    setIncrementNote('');
+                }
+            };
+            const confirmIncrement = async (pattern) => {
+                if(pattern.id.startsWith('p') || !db) return;
+                const patternRef = doc(db, 'artifacts', appId, 'users', userId, 'patterns', pattern.id);
+                const timestamp = new Date().toISOString();
+                const newLog = { timestamp, note: incrementNote || "Recurring instance" };
+                const currentLogs = pattern.logs || [];
+                await updateDoc(patternRef, {
+                    count: pattern.count + 1,
+                    logs: [...currentLogs, newLog]
+                });
+                setIncrementPatternId(null);
+                setIncrementNote('');
+            };
+            const deletePattern = async (id) => {
+                if(id.startsWith('p') || !db) return;
+                await deleteDoc(doc(db, 'artifacts', appId, 'users', userId, 'patterns', id));
+            };
+
+            const handleAIAnalyze = async (pattern) => {
+                setAnalyzing(true);
+                const logsText = pattern.logs.map(l => `[${l.timestamp.split('T')[0]}] ${l.note}`).join('\n');
+                const prompt = `You are a strategic system architect. Analyze this recurring user pattern: '${pattern.text}'. Logs: ${logsText}. Output valid JSON with two fields: 'rootCause' (short core conflict) and 'strategy' (actionable protocol/rule to solve it). Keep it concise and sci-fi/military styled.`;
+                const systemPrompt = "Respond only in JSON format.";
+                
+                const result = await callGemini(prompt, systemPrompt);
+                setAnalyzing(false);
+                
+                if (result) {
+                    try {
+                        const jsonText = result.replace(/```json|```/g, '').trim();
+                        const parsed = JSON.parse(jsonText);
+                        setAnalysisType('strategic');
+                        setRootCauseInput(parsed.rootCause || '');
+                        setStrategyInput(parsed.strategy || '');
+                    } catch (e) {
+                        console.error("Failed to parse AI response", e);
+                        // Fallback: put raw text in root cause
+                        setAnalysisType('strategic');
+                        setRootCauseInput(result.slice(0, 50) + "...");
+                    }
+                }
+            };
+
+            const convertToProtocol = async (pattern) => {
+                if (analysisType === 'quest') {
+                    const questText = `${t.questPrefix}${pattern.text}`;
+                    if(db) {
+                        await addDoc(collection(db, 'artifacts', appId, 'users', userId, 'tasks'), {
+                            text: questText, status: 'pending', tag: 'research', createdAt: serverTimestamp()
+                        });
+                        if(!pattern.id.startsWith('p')) {
+                            const patternRef = doc(db, 'artifacts', appId, 'users', userId, 'patterns', pattern.id);
+                            await updateDoc(patternRef, { status: 'incubating' });
+                        }
+                    }
+                    setActivePatternId(null);
+                    return;
+                }
+                let payload = { trigger: pattern.text, createdAt: serverTimestamp(), type: analysisType };
+                if (analysisType === 'tactical') {
+                    if (!protocolInput.trim()) return;
+                    payload.rule = protocolInput;
+                } else {
+                    if (!rootCauseInput.trim() || !strategyInput.trim()) return;
+                    payload.rootCause = rootCauseInput;
+                    payload.rule = strategyInput;
+                }
+                if(db) {
+                    await addDoc(collection(db, 'artifacts', appId, 'users', userId, 'protocols'), payload);
+                    if(!pattern.id.startsWith('p')) {
+                        await deletePattern(pattern.id);
+                    }
+                }
+                setActivePatternId(null);
+                setProtocolInput('');
+                setRootCauseInput('');
+                setStrategyInput('');
+                setAnalysisType('tactical');
+            };
+
+            return (
+                 <div className="space-y-8 font-mono">
+                    <div className="p-4 border border-cyan-500/50 bg-cyan-500/10 rounded">
+                        <h3 className="text-cyan-400 font-bold mb-2 flex items-center gap-2"><BrainCircuit size={18}/> {t.patternTitle}</h3>
+                        {t.systemDefs && (
+                        <div className="flex gap-4 mb-4 mt-3 bg-slate-900/50 p-3 rounded border border-cyan-500/20">
+                            <div className="flex-1">
+                                <div className="flex items-center gap-2 mb-1">
+                                    <span className="text-rose-400 font-bold text-xs uppercase">{t.systemDefs.blackbox?.title}</span>
+                                    <span className="text-[10px] bg-rose-500/20 text-rose-300 px-1.5 py-0.5 rounded">{t.systemDefs.blackbox?.keyword}</span>
+                                </div>
+                                <p className={`text-[10px] ${theme.textDim}`}>{t.systemDefs.blackbox?.desc}</p>
+                            </div>
+                        </div>
+                        )}
+                        <p className="text-xs text-cyan-300 mb-2">{t.patternSub}</p>
+                    </div>
+                    {/* ... Input Area ... */}
+                    <div>
+                         <div className="flex gap-2">
+                             <input type="text" value={input} onChange={(e) => setInput(e.target.value)} placeholder={t.patternInputPlaceholder} className={`flex-1 ${theme.inputBg} ${theme.inputBorder} border rounded px-4 py-2 focus:outline-none focus:border-cyan-500 transition-colors text-sm`} onKeyDown={(e) => e.key === 'Enter' && addPattern()} />
+                             <button onClick={addPattern} className={`px-4 py-2 bg-cyan-500/20 text-cyan-500 border border-cyan-500 rounded hover:bg-cyan-500/30 transition-colors text-xs font-bold uppercase`}>{t.patternAdd}</button>
+                         </div>
+                         <p className={`text-[10px] mt-2 ml-1 ${theme.textDim} opacity-70 flex items-center gap-1`}><Info size={10} className="inline"/>{t.patternInputHelp}</p>
+                    </div>
+                    
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                        {/* Left: Active Patterns */}
+                        <div className="space-y-4">
+                            <h4 className={`text-xs font-bold uppercase tracking-widest ${theme.textDim}`}>{t.patternListTitle}</h4>
+                            <div className="space-y-3">
+                                {patterns.map(p => (
+                                    <div key={p.id} className={`${isDark ? 'bg-slate-900 border-slate-800' : 'bg-slate-50 border-slate-200'} border rounded p-3 relative group transition-all ${p.status === 'incubating' ? 'opacity-60 border-dashed' : ''}`}>
+                                        <div className="flex justify-between items-start mb-2">
+                                            <span className={`text-sm ${theme.textMain} ${p.count >= 3 && p.status !== 'incubating' ? 'text-rose-400 font-bold' : ''}`}>
+                                                {p.status === 'incubating' && <span className="text-[10px] bg-slate-700 text-white px-1 rounded mr-2">{t.incubatingLabel}</span>}
+                                                {p.text}
+                                            </span>
+                                            <button onClick={() => deletePattern(p.id)} className="text-slate-600 hover:text-rose-500 opacity-0 group-hover:opacity-100 transition-opacity"><Trash2 size={14}/></button>
+                                        </div>
+                                        <div className="flex justify-between items-center mt-2">
+                                            <div className="flex items-center gap-2">
+                                                <span className={`text-[10px] uppercase ${theme.textDim}`}>{t.patternCount}</span>
+                                                <span className={`text-lg font-bold font-mono ${p.count >= 3 ? 'text-rose-500' : 'text-cyan-500'}`}>{p.count}</span>
+                                            </div>
+                                            {p.status === 'incubating' ? (
+                                                <button onClick={() => setActivePatternId(activePatternId === p.id ? null : p.id)} className="text-[10px] font-bold bg-indigo-500 text-white px-2 py-1 rounded">{activePatternId === p.id ? t.close : t.patternResolve}</button>
+                                            ) : p.count >= 3 ? (
+                                                <button onClick={() => setActivePatternId(activePatternId === p.id ? null : p.id)} className="text-[10px] font-bold bg-rose-500 text-white px-2 py-1 rounded animate-pulse">{activePatternId === p.id ? t.closeCase : t.patternConvert}</button>
+                                            ) : (
+                                                <button onClick={() => handleIncrementClick(p.id)} className={`text-[10px] font-bold border px-2 py-1 rounded hover:bg-cyan-500/20 hover:text-cyan-500 transition-colors ${theme.buttonInactive}`}>{t.addContext}</button>
+                                            )}
+                                        </div>
+                                        {/* Increment Context Input */}
+                                        {incrementPatternId === p.id && (
+                                            <div className="mt-2 pt-2 border-t border-slate-700/50 animate-in fade-in">
+                                                <input autoFocus type="text" value={incrementNote} onChange={(e) => setIncrementNote(e.target.value)} placeholder={t.contextPlaceholder} className={`w-full ${theme.inputBg} border-cyan-500/30 border rounded px-2 py-1 text-xs mb-1 focus:outline-none`} onKeyDown={(e) => e.key === 'Enter' && confirmIncrement(p)} />
+                                                <button onClick={() => confirmIncrement(p)} className="w-full text-[10px] bg-cyan-500/10 text-cyan-500 py-1 rounded hover:bg-cyan-500/20">{t.confirmLog}</button>
+                                            </div>
+                                        )}
+                                        {/* Case File Analysis */}
+                                        {activePatternId === p.id && (
+                                            <div className="mt-3 pt-3 border-t border-slate-700/50 animate-in slide-in-from-top-2">
+                                                <div className={`mb-4 p-2 rounded ${isDark ? 'bg-black/30' : 'bg-slate-100'} max-h-32 overflow-y-auto custom-scrollbar`}>
+                                                    <p className={`text-[10px] font-bold mb-2 ${theme.textDim}`}>{t.caseHistory}</p>
+                                                    {p.logs && p.logs.map((log, idx) => (<div key={idx} className="mb-2 border-l-2 border-slate-600 pl-2"><div className="text-[9px] text-slate-500">{new Date(log.timestamp).toLocaleDateString()}</div><div className={`text-xs ${theme.textMain}`}>{log.note}</div></div>))}
+                                                </div>
+                                                <p className="text-[10px] text-rose-400 mb-2 font-bold">{t.patternThreshold}</p>
+                                                
+                                                {/* AI ANALYZE BUTTON */}
+                                                <div className="mb-3">
+                                                    <button 
+                                                        onClick={() => handleAIAnalyze(p)} 
+                                                        disabled={analyzing}
+                                                        className={`w-full py-2 rounded flex items-center justify-center gap-2 text-xs font-bold transition-all ${analyzing ? 'bg-slate-700 text-slate-400 cursor-not-allowed' : 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white hover:shadow-lg hover:shadow-indigo-500/30'}`}
+                                                    >
+                                                        {analyzing ? <Loader2 size={12} className="animate-spin"/> : <Sparkles size={12} />}
+                                                        {analyzing ? t.analyzing : t.btnAIAnalyze}
+                                                    </button>
+                                                </div>
+
+                                                <div className="flex gap-1 mb-2">
+                                                    <button onClick={() => setAnalysisType('tactical')} className={`flex-1 py-1 text-[9px] rounded border ${analysisType === 'tactical' ? 'bg-emerald-500/20 border-emerald-500 text-emerald-500' : 'border-slate-600 text-slate-500'}`}>{t.patternTypeTactical}</button>
+                                                    <button onClick={() => setAnalysisType('strategic')} className={`flex-1 py-1 text-[9px] rounded border ${analysisType === 'strategic' ? 'bg-amber-500/20 border-amber-500 text-amber-500' : 'border-slate-600 text-slate-500'}`}>{t.patternTypeStrategic}</button>
+                                                    {p.status !== 'incubating' && (<button onClick={() => setAnalysisType('quest')} className={`flex-1 py-1 text-[9px] rounded border ${analysisType === 'quest' ? 'bg-indigo-500/20 border-indigo-500 text-indigo-500' : 'border-slate-600 text-slate-500'}`}>{t.patternTypeQuest}</button>)}
+                                                </div>
+                                                {analysisType === 'quest' ? (
+                                                    <div className="text-xs text-indigo-400 p-2 border border-indigo-500/30 rounded bg-indigo-500/10 mb-2" dangerouslySetInnerHTML={{__html: t.questInfo}}></div>
+                                                ) : analysisType === 'tactical' ? (
+                                                    <input autoFocus type="text" value={protocolInput} onChange={(e) => setProtocolInput(e.target.value)} placeholder={t.sopInputPlaceholder} className={`w-full ${theme.inputBg} border-emerald-500/50 border rounded px-3 py-2 text-xs mb-2 focus:outline-none`} />
+                                                ) : (
+                                                    <div className="space-y-2 mb-2">
+                                                        <input autoFocus type="text" value={rootCauseInput} onChange={(e) => setRootCauseInput(e.target.value)} placeholder={t.patternRootCause} className={`w-full ${theme.inputBg} border-amber-500/50 border rounded px-3 py-2 text-xs focus:outline-none`} />
+                                                        <textarea value={strategyInput} onChange={(e) => setStrategyInput(e.target.value)} placeholder={t.patternStrategy} className={`w-full ${theme.inputBg} border-amber-500/50 border rounded px-3 py-2 text-xs focus:outline-none min-h-[60px]`} />
+                                                    </div>
+                                                )}
+                                                <button onClick={() => convertToProtocol(p)} className={`w-full py-1.5 rounded text-xs font-bold transition-colors ${ analysisType === 'tactical' ? 'bg-emerald-500/20 text-emerald-500 border border-emerald-500/50 hover:bg-emerald-500/30' : analysisType === 'strategic' ? 'bg-amber-500/20 text-amber-500 border border-amber-500/50 hover:bg-amber-500/30' : 'bg-indigo-500/20 text-indigo-500 border border-indigo-500/50 hover:bg-indigo-500/30' }`}>{analysisType === 'tactical' ? t.btnSaveSOP : analysisType === 'strategic' ? t.btnDeployStrategy : t.btnCreateQuest}</button>
+                                            </div>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                        {/* Right: Protocols */}
+                        <div className="space-y-4">
+                            <h4 className={`text-xs font-bold uppercase tracking-widest ${theme.textDim}`}>{t.patternProtocolTitle}</h4>
+                            <div className="space-y-3">
+                                {protocols.map(proto => (
+                                    <div key={proto.id} className={`${isDark ? 'bg-slate-900' : 'bg-white'} border rounded p-3 ${proto.type === 'strategic' ? 'border-amber-500/50 shadow-[0_0_10px_rgba(245,158,11,0.1)]' : 'border-emerald-500/30'}`}>
+                                        <div className="flex items-center gap-2 mb-1">
+                                            {proto.type === 'strategic' ? <AnchorIcon size={14} className="text-amber-500" /> : <Shield size={14} className="text-emerald-500" />}
+                                            <span className={`text-[10px] font-bold uppercase ${proto.type === 'strategic' ? 'text-amber-500' : 'text-emerald-500'}`}>{proto.type === 'strategic' ? t.labelStrategic : t.labelSOP}</span>
+                                        </div>
+                                        {proto.type === 'strategic' && proto.rootCause && (<div className="text-[10px] text-amber-300/70 mb-1 font-mono">{t.labelRootCause} {proto.rootCause}</div>)}
+                                        <div className={`text-sm font-bold ${theme.textMain} mb-2`}>{proto.rule}</div>
+                                        <div className={`text-[10px] ${theme.textDim} border-t ${theme.panelBorder} pt-2 mt-2`}>{t.labelOrigin} "{proto.trigger}"</div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+                 </div>
+            );
+        };
+
+        const WaypointsModule = ({ userId, t, theme, db, appId, mockTravel, mockLove }) => {
+            const [tab, setTab] = useState('travel');
+            const [customDate, setCustomDate] = useState(new Date().toISOString().split('T')[0]);
+            const [placeName, setPlaceName] = useState('');
+            const [placeComment, setPlaceComment] = useState('');
+            const [country, setCountry] = useState('');
+            const [loveAction, setLoveAction] = useState('');
+            const [loveComment, setLoveComment] = useState('');
+            const [retroInputId, setRetroInputId] = useState(null);
+            const [retroText, setRetroText] = useState('');
+            const [travelLogs, setTravelLogs] = useState([]);
+            const [loveLogs, setLoveLogs] = useState([]);
+
+            useEffect(() => {
+                 if (!userId || !db) { if (mockTravel) setTravelLogs(mockTravel); return; }
+                 const q = query(collection(db, 'artifacts', appId, 'users', userId, 'travel_logs'));
+                 const unsubscribe = onSnapshot(q, (snapshot) => {
+                     const loaded = snapshot.docs.map(doc => { const data = doc.data(); return { id: doc.id, ...data, sortDate: data.createdAt?.toDate ? data.createdAt.toDate() : (data.createdAt instanceof Date ? data.createdAt : new Date()) }; });
+                     setTravelLogs(loaded.sort((a, b) => b.sortDate - a.sortDate));
+                 }, () => { if(mockTravel) setTravelLogs(mockTravel); });
+                 return () => unsubscribe();
+            }, [userId, db, mockTravel]);
+
+            useEffect(() => {
+                 if (!userId || !db) { if (mockLove) setLoveLogs(mockLove); return; }
+                 const q = query(collection(db, 'artifacts', appId, 'users', userId, 'love_logs'));
+                 const unsubscribe = onSnapshot(q, (snapshot) => {
+                     const loaded = snapshot.docs.map(doc => { const data = doc.data(); return { id: doc.id, ...data, sortDate: data.createdAt?.toDate ? data.createdAt.toDate() : (data.createdAt instanceof Date ? data.createdAt : new Date()) }; });
+                     setLoveLogs(loaded.sort((a, b) => b.sortDate - a.sortDate));
+                 }, () => { if(mockLove) setLoveLogs(mockLove); });
+                 return () => unsubscribe();
+            }, [userId, db, mockLove]);
+
+            const addTravelLog = async (type) => {
+                if (!placeName.trim() || !userId) return;
+                const timestamp = customDate ? new Date(customDate) : new Date();
+                if(db) {
+                    await addDoc(collection(db, 'artifacts', appId, 'users', userId, 'travel_logs'), { name: placeName, comment: placeComment, country: country, type: type, createdAt: timestamp, retrospectives: [] });
+                }
+                setPlaceName(''); setPlaceComment(''); setCountry('');
+            };
+            const addLoveLog = async (type) => {
+                if (!loveAction.trim() || !userId) return;
+                const timestamp = customDate ? new Date(customDate) : new Date();
+                if(db) {
+                    await addDoc(collection(db, 'artifacts', appId, 'users', userId, 'love_logs'), { action: loveAction, comment: loveComment, type: 'fuel', createdAt: timestamp, retrospectives: [] });
+                }
+                setLoveAction(''); setLoveComment('');
+            };
+            const handleAddRetro = async (collectionName, item) => {
+                if(item.id.startsWith('t') || item.id.startsWith('l') || !db) return;
+                if (!retroText.trim()) return;
+                const itemRef = doc(db, 'artifacts', appId, 'users', userId, collectionName, item.id);
+                const newRetro = { note: retroText, timestamp: new Date().toISOString() };
+                const currentRetros = item.retrospectives || [];
+                await updateDoc(itemRef, { retrospectives: [...currentRetros, newRetro] });
+                setRetroInputId(null); setRetroText('');
+            };
+            const deleteItem = async (collectionName, id) => {
+                if(id.startsWith('t') || id.startsWith('l') || !db) return;
+                await deleteDoc(doc(db, 'artifacts', appId, 'users', userId, collectionName, id));
+            };
+
+            return (
+                <div className="space-y-6 font-mono">
+                    <div className="p-4 border border-cyan-500/50 bg-cyan-500/10 rounded">
+                        <h3 className="text-cyan-400 font-bold mb-2 flex items-center gap-2"><MapIcon size={18}/> {t.waypointsTitle}</h3>
+                        {t.systemDefs && (
+                        <div className="flex gap-4 mb-4 mt-3 bg-slate-900/50 p-3 rounded border border-cyan-500/20">
+                            <div className="flex-1">
+                                <div className="flex items-center gap-2 mb-1">
+                                    <span className="text-emerald-400 font-bold text-xs uppercase">{t.systemDefs.waypoints?.title}</span>
+                                    <span className="text-[10px] bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded">{t.systemDefs.waypoints?.keyword}</span>
+                                </div>
+                                <p className={`text-[10px] ${theme.textDim}`}>{t.systemDefs.waypoints?.desc}</p>
+                            </div>
+                        </div>
+                        )}
+                        <p className="text-xs text-cyan-300">{t.waypointsSub}</p>
+                    </div>
+                    <div className="flex gap-2 mb-4">
+                        <button onClick={() => setTab('travel')} className={`flex-1 py-2 rounded flex items-center justify-center gap-2 border transition-all ${ tab === 'travel' ? 'bg-emerald-500/20 border-emerald-500 text-emerald-500 font-bold' : `${theme.buttonInactive} hover:text-emerald-500` }`}><MapIcon size={16} /> {t.waypointTravel}</button>
+                        <button onClick={() => setTab('love')} className={`flex-1 py-2 rounded flex items-center justify-center gap-2 border transition-all ${ tab === 'love' ? 'bg-rose-500/20 border-rose-500 text-rose-500 font-bold' : `${theme.buttonInactive} hover:text-rose-500` }`}><Heart size={16} /> {t.waypointLove}</button>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div className={`p-4 rounded border ${theme.panelBorder} ${theme.bg}`}>
+                            <h4 className={`text-xs font-bold uppercase tracking-widest mb-4 ${theme.textDim}`}>
+                                {tab === 'travel' ? t.waypointHeaderTravel : t.waypointHeaderLove}
+                            </h4>
+                            <div className="space-y-3 mb-4">
+                                <div><label className={`text-[9px] uppercase font-bold ${theme.textDim} mb-1 flex items-center gap-1`}><Calendar size={10} /> {t.dateLabel}</label><input type="date" value={customDate} onChange={(e) => setCustomDate(e.target.value)} className={`w-full ${theme.inputBg} ${theme.inputBorder} border rounded px-3 py-2 text-sm focus:outline-none`} /></div>
+                                <div><label className={`text-[9px] uppercase font-bold ${theme.textDim} mb-1 block`}>{tab === 'travel' ? t.waypointLabelLoc : t.waypointLabelStimulus}</label><input type="text" value={tab === 'travel' ? placeName : loveAction} onChange={(e) => tab === 'travel' ? setPlaceName(e.target.value) : setLoveAction(e.target.value)} placeholder={tab === 'travel' ? t.waypointInputTravel : t.waypointInputLove} className={`w-full ${theme.inputBg} ${theme.inputBorder} border rounded px-3 py-2 text-sm focus:outline-none`} /></div>
+                                {tab === 'travel' && (<div><label className={`text-[9px] uppercase font-bold ${theme.textDim} mb-1 block`}>{t.waypointLabelCountry}</label><input type="text" value={country} onChange={(e) => setCountry(e.target.value)} placeholder={t.waypointCountryPlaceholder} className={`w-full ${theme.inputBg} ${theme.inputBorder} border rounded px-3 py-2 text-sm focus:outline-none`} /></div>)}
+                                <div><label className={`text-[9px] uppercase font-bold ${theme.textDim} mb-1 block`}>{tab === 'travel' ? t.waypointLabelFeel : t.waypointLabelResonance}</label><textarea value={tab === 'travel' ? placeComment : loveComment} onChange={(e) => tab === 'travel' ? setPlaceComment(e.target.value) : setLoveComment(e.target.value)} placeholder={tab === 'travel' ? t.waypointCommentTravel : t.waypointCommentLove} className={`w-full ${theme.inputBg} ${theme.inputBorder} border rounded px-3 py-2 text-sm focus:outline-none h-24 resize-none`} /></div>
+                            </div>
+                            <div className="flex gap-2">
+                                {tab === 'travel' ? (<><button onClick={() => addTravelLog('good')} className="flex-1 py-2 bg-emerald-500/10 border border-emerald-500 text-emerald-500 rounded text-xs font-bold hover:bg-emerald-500/20 flex items-center justify-center gap-2"><ThumbsUp size={14} /> {t.btnGood}</button><button onClick={() => addTravelLog('bad')} className="flex-1 py-2 bg-rose-500/10 border border-rose-500 text-rose-500 rounded text-xs font-bold hover:bg-rose-500/20 flex items-center justify-center gap-2"><AlertTriangle size={14} /> {t.btnBad}</button></>) : (<><button onClick={() => addLoveLog('fuel')} className="flex-1 py-2 bg-rose-500/10 border border-rose-500 text-rose-500 rounded text-xs font-bold hover:bg-rose-500/20 flex items-center justify-center gap-2"><Heart size={14} /> {t.btnRecord}</button></>)}
+                            </div>
+                        </div>
+                        <div className="overflow-y-auto max-h-[450px] custom-scrollbar space-y-3">
+                            {(tab === 'travel' ? travelLogs : loveLogs).map(item => (
+                                <div key={item.id} className={`p-3 rounded border flex items-start gap-3 relative group transition-all ${theme.bg} ${ item.type === 'good' ? 'border-emerald-500/30' : item.type === 'bad' ? 'border-rose-500/30' : 'border-rose-400/30' }`}>
+                                    <div className={`mt-0.5 ${ item.type === 'good' ? 'text-emerald-500' : item.type === 'bad' ? 'text-rose-500' : 'text-rose-400' }`}>{item.type === 'good' && <ThumbsUp size={16} />}{item.type === 'bad' && <AlertTriangle size={16} />}{(item.type === 'fuel' || item.type === 'sweet' || item.type === 'data') && <Heart size={16} />}</div>
+                                    <div className="flex-1">
+                                        <div className={`text-sm font-bold ${theme.textMain} flex flex-col gap-1`}>
+                                            <div className="flex justify-between items-start"><span>{item.name || item.action}</span><span className="text-[9px] text-slate-500 font-mono bg-slate-800/30 px-1.5 rounded h-fit">{item.sortDate instanceof Date ? item.sortDate.toLocaleDateString() : 'Just now'}</span></div>
+                                            {item.country && (<div className="flex"><span className="text-[9px] font-bold text-indigo-400 bg-indigo-500/10 border border-indigo-500/30 px-1.5 rounded flex items-center gap-1"><Tags size={8} /> {item.country}</span></div>)}
+                                        </div>
+                                        {item.comment && (<div className={`text-xs mt-2 italic border-l-2 pl-2 ${ tab === 'love' ? 'text-rose-400 border-rose-500/30' : `${theme.textDim} border-slate-600` }`}>"{item.comment}"</div>)}
+                                        <div className="mt-2 flex items-center gap-2"><button onClick={() => setRetroInputId(retroInputId === item.id ? null : item.id)} className={`text-[9px] hover:${theme.textMain} text-slate-500 transition-colors flex items-center gap-1`}><MessageSquare size={10} /> {t.addRetro}</button></div>
+                                        {retroInputId === item.id && (<div className="mt-2 animate-in fade-in"><textarea autoFocus value={retroText} onChange={(e) => setRetroText(e.target.value)} placeholder={t.retroPlaceholder} className={`w-full ${theme.inputBg} border border-slate-600 rounded p-2 text-xs mb-1 focus:outline-none`} onKeyDown={(e) => { if(e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleAddRetro(tab === 'travel' ? 'travel_logs' : 'love_logs', item); } }} /><button onClick={() => handleAddRetro(tab === 'travel' ? 'travel_logs' : 'love_logs', item)} className="text-[10px] bg-slate-700 text-white px-2 py-1 rounded">{t.confirmLog}</button></div>)}
+                                        {item.retrospectives && item.retrospectives.length > 0 && (<div className="mt-2 pt-2 border-t border-dashed border-slate-700/50 space-y-1">{item.retrospectives.map((retro, idx) => (<div key={idx} className="text-xs pl-2 border-l-2 border-indigo-500/50"><span className={theme.textDim}>{retro.note}</span><span className="text-[8px] text-slate-600 ml-2">({new Date(retro.timestamp).toLocaleDateString()})</span></div>))}</div>)}
+                                    </div>
+                                    <button onClick={() => deleteItem(tab === 'travel' ? 'travel_logs' : 'love_logs', item.id)} className="opacity-0 group-hover:opacity-100 absolute top-2 right-2 text-slate-400 hover:text-rose-500 transition-opacity"><Trash2 size={14} /></button>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const App = () => {
+            const [activeSection, setActiveSection] = useState(null);
+            const [user, setUser] = useState(null);
+            const [tasks, setTasks] = useState([]);
+            const [loading, setLoading] = useState(true);
+            const [professionalMiles, setProfessionalMiles] = useState(0);
+            const [lifeMiles, setLifeMiles] = useState(0);
+            const [history, setHistory] = useState([]);
+            const [toast, setToast] = useState(null);
+            const [lang, setLang] = useState('zh');
+            const [themeMode, setThemeMode] = useState('dark');
+            
+            // --- FIX: Defensive Loading of Translations ---
+            const currentLang = (TRANSLATIONS && TRANSLATIONS[lang]) ? lang : 'zh';
+            const t = (TRANSLATIONS && TRANSLATIONS[currentLang]) ? TRANSLATIONS[currentLang] : (TRANSLATIONS['en'] || {});
+
+            const theme = THEMES[themeMode];
+            const [booting, setBooting] = useState(true);
+
+            // Rhythm
+            const hour = new Date().getHours();
+            let rhythmPhase = "rest";
+            if (hour >= 9 && hour < 12) rhythmPhase = "deepWork";
+            else if (hour >= 12 && hour < 14) rhythmPhase = "refuel";
+            else if (hour >= 14 && hour < 18) rhythmPhase = "maneuver";
+
+            const totalXP = professionalMiles + lifeMiles;
+            let currentPhaseId = 'reset';
+            if (totalXP >= 3000 && totalXP < 8000) currentPhaseId = 'build';
+            else if (totalXP >= 8000 && totalXP < 12000) currentPhaseId = 'transition';
+            else if (totalXP >= 12000) currentPhaseId = 'landing';
+
+            useEffect(() => {
+                const timer = setTimeout(() => setBooting(false), 2000);
+                return () => clearTimeout(timer);
+            }, []);
+
+            useEffect(() => {
+                const initAuth = async () => {
+                    if(!auth) {
+                         console.warn("No Firebase Config. Running in Offline Mode.");
+                         setUser({ uid: 'offline-user' }); // Mock user
+                         setLoading(false);
+                         return;
+                    }
+
+                    try {
+                         if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                            await signInWithCustomToken(auth, __initial_auth_token);
+                         } else {
+                            await signInAnonymously(auth);
+                         }
+                    } catch (e) {
+                        console.error("Auth Error", e);
+                        setUser({ uid: 'offline-user' }); // Fallback
+                        setLoading(false);
+                    }
+                };
+                initAuth();
+                if(auth) {
+                    const unsubscribeAuth = onAuthStateChanged(auth, (currentUser) => {
+                        setUser(currentUser);
+                        if (!currentUser) setLoading(false);
+                    });
+                    return () => unsubscribeAuth();
+                }
+            }, []);
+
+            // Data Fetching with Fallback
+            useEffect(() => {
+                if (!user || !db) {
+                    setTasks(MOCK_DATA.tasks);
+                    setHistory(MOCK_DATA.history);
+                    setProfessionalMiles(MOCK_DATA.stats.pro);
+                    setLifeMiles(MOCK_DATA.stats.life);
+                    setLoading(false);
+                    return;
+                }
+                setTasks(MOCK_DATA.tasks);
+                setHistory(MOCK_DATA.history);
+                setProfessionalMiles(MOCK_DATA.stats.pro);
+                setLifeMiles(MOCK_DATA.stats.life);
+                setLoading(false);
+            }, [user]);
+
+            const handleSetTheme = (newTheme) => setThemeMode(newTheme);
+            const handleSetLang = (newLang) => setLang(newLang);
+
+             const handleAddTask = (text) => setTasks(prev => [{id: Date.now(), text, status: 'pending'}, ...prev]);
+             const handleUpdateTask = (id, up) => setTasks(prev => prev.map(t => t.id === id ? {...t, ...up} : t));
+             const handleDeleteTask = (id) => setTasks(prev => prev.filter(t => t.id !== id));
+             const handleClearCompleted = () => setTasks(prev => prev.filter(t => t.status !== 'done'));
+             const updateMiles = (id, amount) => {
+                 setToast(`Action Recorded: +${amount} XP`);
+                 if(id === 'sop') setProfessionalMiles(p => p + amount);
+                 else setLifeMiles(l => l + amount);
+             };
+             const handleClearHistory = () => setHistory([]);
+             const handleDeleteLogEntry = (e) => setHistory(prev => prev.filter(h => h.id !== e.id));
+
+
+            if (booting || loading) {
+                return (
+                    <div className={`h-screen ${themeMode === 'dark' ? 'bg-black' : 'bg-white'} flex items-center justify-center font-mono text-cyan-500 transition-colors duration-500`}>
+                        <div className="space-y-4 text-center">
+                            <Activity size={48} className="mx-auto animate-bounce" />
+                            <h1 className="text-3xl tracking-[0.5em] font-bold">LYNN_OS</h1>
+                             <div className={`w-64 h-1 ${themeMode === 'dark' ? 'bg-slate-800' : 'bg-slate-200'} rounded mx-auto overflow-hidden`}>
+                                <div className="h-full bg-cyan-500 animate-[width_1.5s_ease-in-out]"></div>
+                            </div>
+                            <p className="text-xs animate-pulse">ESTABLISHING UPLINK...</p>
+                        </div>
+                    </div>
+                );
+            }
+
+            const renderModalContent = () => {
+                switch(activeSection) {
+                    case 'patterns': return <PatternAnalysis userId={user?.uid} t={t} theme={theme} db={db} appId={appId} mockData={MOCK_DATA.patterns} mockProtocols={MOCK_DATA.protocols} />;
+                    case 'waypoints': return <WaypointsModule userId={user?.uid} t={t} theme={theme} db={db} appId={appId} mockTravel={MOCK_DATA.travelLogs} mockLove={MOCK_DATA.loveLogs} />;
+                    case 'actionDefs': 
+                        const phasesOrder = ['reset', 'build', 'transition', 'landing'];
+                        return (
+                        <div className="space-y-8 font-mono">
+                            <div className="p-4 border border-rose-500/50 bg-rose-500/10 rounded">
+                                <h3 className="text-rose-400 font-bold mb-2 flex items-center gap-2"><Zap size={18}/> {t.modals?.actionTitle}</h3>
+                                <p className="text-xs text-rose-300">{t.modals?.actionSub}</p>
+                            </div>
+                            
+                            {phasesOrder.map(phaseKey => {
+                                const actions = t.modals?.actionsDef?.[phaseKey];
+                                const phaseInfo = t.modals?.flightPath?.find(p => p.id === phaseKey);
+                                if (!actions) return null;
+                                
+                                const isCurrent = phaseKey === currentPhaseId;
+
+                                return (
+                                    <div key={phaseKey} className={`space-y-3 ${isCurrent ? 'opacity-100' : 'opacity-60 hover:opacity-100 transition-opacity'}`}>
+                                        <h4 className={`text-xs font-bold uppercase tracking-widest border-b pb-1 mb-2 flex justify-between items-center ${isCurrent ? 'text-emerald-400 border-emerald-500/50' : 'text-slate-500 border-slate-700'}`}>
+                                            <span>{phaseInfo?.phase || phaseKey.toUpperCase()}</span>
+                                            {isCurrent && <span className="bg-emerald-500/20 text-emerald-400 text-[9px] px-2 py-0.5 rounded">CURRENT ACTIVE</span>}
+                                        </h4>
+                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                            {actions.map((item, i) => (
+                                                <div key={i} className={`${themeMode === 'dark' ? 'bg-slate-800 border-slate-700' : 'bg-slate-50 border-slate-200'} p-4 rounded-xl border flex flex-col gap-2`}>
+                                                    <h4 className={`font-bold text-sm ${isCurrent ? 'text-cyan-400' : 'text-slate-400'}`}>{item.title}</h4>
+                                                    <p className={`text-xs ${theme.textDim} leading-relaxed`}>{item.desc}</p>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    );
+                    case 'manual': return (
+                        <div className="space-y-6 font-mono">
+                            <div className="p-4 border border-rose-500/50 bg-rose-500/10 rounded">
+                                <h3 className="text-rose-500 font-bold mb-2 flex items-center gap-2"><AlertTriangle size={18}/> {t.modals?.emergency}</h3>
+                                <p className="text-xs text-rose-400">{t.modals?.override}</p>
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div className={`${themeMode === 'dark' ? 'bg-slate-800 border-slate-700' : 'bg-slate-50 border-slate-200'} p-4 rounded border`}><h4 className="text-cyan-500 font-bold mb-2">{t.modals?.turbulence}</h4><ul className={`text-xs space-y-2 list-disc pl-4 ${theme.textDim}`}>{t.modals?.turbulenceItems.map((item, i) => <li key={i}><strong>{item.label}:</strong> {item.desc}</li>)}</ul></div>
+                                <div className={`${themeMode === 'dark' ? 'bg-slate-800 border-slate-700' : 'bg-slate-50 border-slate-200'} p-4 rounded border`}><h4 className="text-amber-500 font-bold mb-2">{t.modals?.lowFuel}</h4><ul className={`text-xs space-y-2 list-disc pl-4 ${theme.textDim}`}>{t.modals?.lowFuelItems.map((item, i) => <li key={i}><strong>{item.label}:</strong> {item.desc}</li>)}</ul></div>
+                            </div>
+                        </div>
+                    );
+                    case 'specs': return (
+                         <div className="space-y-6">
+                            <div><h3 className={`text-xl font-bold ${theme.textMain} flex items-center gap-2`}><Cpu size={24} className="text-indigo-500"/> {t.modals?.specsTitle}</h3><p className={`text-sm ${theme.textDim} mt-1`}>{t.modals?.specsSub}</p></div>
+                            <div className="grid grid-cols-1 gap-4">{t.modals?.specItems.map((item, i) => (<div key={i} className={`${themeMode === 'dark' ? 'bg-slate-800 border-slate-700' : 'bg-slate-50 border-slate-200'} p-4 rounded-xl border flex items-start gap-4 transition-all hover:scale-[1.01]`}><div className={`p-3 rounded-lg ${themeMode === 'dark' ? 'bg-slate-900' : 'bg-white'} ${item.color}`}>{item.icon === 'Zap' && <Zap size={24} />}{item.icon === 'Map' && <MapIcon size={24} />}{item.icon === 'Eye' && <Layout size={24} />}{item.icon === 'Shield' && <Shield size={24} />}{item.icon === 'Server' && <Database size={24} />}</div><div><h4 className={`font-bold mb-1 ${item.color}`}>{item.title}</h4><p className={`text-sm ${theme.textDim} leading-relaxed`}>{item.desc}</p></div></div>))}</div>
+                            <div className="mt-8 pt-6 border-t border-slate-700/50"><h3 className={`text-lg font-bold ${theme.textMain} flex items-center gap-2 mb-4`}><Bug size={20} className="text-rose-500"/> {t.modals?.behaviorTitle}</h3><div className="space-y-4">{t.modals?.behaviorItems.map((item, i) => (<div key={i} className={`${themeMode === 'dark' ? 'bg-slate-900/50 border-slate-800' : 'bg-slate-50 border-slate-200'} p-4 rounded-xl border`}><div className="flex items-start gap-3 mb-2"><AlertCircle size={16} className="text-rose-400 mt-0.5 shrink-0" /><div className={`text-sm font-bold ${theme.textMain}`}>"{item.obs}"</div></div><div className="pl-7 space-y-2"><div className="text-xs text-indigo-400 font-mono bg-indigo-500/10 px-2 py-1.5 rounded border border-indigo-500/20">{item.analysis}</div><div className="flex items-center gap-2 text-xs text-emerald-500 font-bold"><CheckCircle size={12} /><span>FIX: {item.fix}</span></div></div></div>))}</div></div>
+                         </div>
+                    );
+                    case 'phase': return (
+                        <div className="space-y-6 font-mono">
+                            <div className="p-4 border border-cyan-500/50 bg-cyan-500/10 rounded"><h3 className="text-cyan-400 font-bold mb-2 flex items-center gap-2"><Layout size={18}/> {t.modals?.phaseTitle}</h3><p className="text-xs text-cyan-300">{t.modals?.phaseSub}</p></div>
+                            <div className="grid grid-cols-1 gap-4">{t.modals?.phases.map((item, i) => { const isCurrent = item.id === rhythmPhase; return (<div key={i} className={`${themeMode === 'dark' ? 'bg-slate-800 border-slate-700' : 'bg-slate-50 border-slate-200'} p-4 rounded-xl border flex flex-col gap-3 transition-all ${isCurrent ? 'ring-2 ring-cyan-500 shadow-lg' : 'opacity-70 grayscale hover:grayscale-0 hover:opacity-100'}`}><div className="flex justify-between items-start"><div className="flex items-center gap-3"><div className={`p-2 rounded-lg ${themeMode === 'dark' ? 'bg-slate-900' : 'bg-white'} ${item.color}`}><item.icon size={20} /></div><div><h4 className={`font-bold text-sm ${item.color}`}>{item.title}</h4><span className={`text-[10px] ${theme.textDim} font-mono block`}>{item.time}</span></div></div>{isCurrent && (<span className="text-[10px] font-bold bg-cyan-500/20 text-cyan-400 px-2 py-1 rounded animate-pulse">CURRENT</span>)}</div><p className={`text-xs ${theme.textDim} leading-relaxed pl-1`}>{item.desc}</p><div className="grid grid-cols-2 gap-4 mt-2 pl-1"><div><span className="text-[9px] font-bold text-emerald-500 uppercase tracking-wider mb-1 block">DO:</span><ul className={`text-[10px] ${theme.textDim} list-disc pl-3 space-y-0.5`}>{item.dos.map((d, idx) => <li key={idx}>{d}</li>)}</ul></div><div><span className="text-[9px] font-bold text-rose-500 uppercase tracking-wider mb-1 block">DON'T:</span><ul className={`text-[10px] ${theme.textDim} list-disc pl-3 space-y-0.5`}>{item.donts.map((d, idx) => <li key={idx}>{d}</li>)}</ul></div></div></div>); })}</div>
+                        </div>
+                    );
+                    case 'spatial': return (
+                        <div className="space-y-6 font-mono">
+                            <div className="p-4 border border-cyan-500/50 bg-cyan-500/10 rounded"><h3 className="text-cyan-400 font-bold mb-2 flex items-center gap-2"><Layout size={18}/> {t.modals?.spatialTitle}</h3><p className="text-xs text-cyan-300">{t.modals?.spatialSub}</p></div>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">{t.modals?.spatialPrinciples.map((item, i) => (<div key={i} className={`${themeMode === 'dark' ? 'bg-slate-800 border-slate-700' : 'bg-slate-50 border-slate-200'} p-4 rounded border flex flex-col gap-2`}><h4 className="text-emerald-400 font-bold text-sm flex items-center gap-2"><span className="w-6 h-6 rounded-full bg-emerald-500/20 flex items-center justify-center text-xs">{i+1}</span>{item.title}</h4><p className={`text-xs ${theme.textDim} leading-relaxed`}>{item.desc}</p></div>))}</div>
+                            <div className={`${themeMode === 'dark' ? 'bg-slate-900/50' : 'bg-slate-50'} p-4 rounded border border-dashed ${theme.panelBorder}`}><h4 className={`text-sm font-bold ${theme.textMain} mb-3`}>{t.zoneConfigTitle}</h4><div className="grid grid-cols-2 gap-4 text-xs"><div className="p-2 border-l-2 border-indigo-500 pl-3"><div className="font-bold text-indigo-400">FUNCTIONAL</div><div className={theme.textDim}>{t.zoneDesc?.functional}</div></div><div className="p-2 border-l-2 border-rose-500 pl-3"><div className="font-bold text-rose-400">REPAIR</div><div className={theme.textDim}>{t.zoneDesc?.repair}</div></div><div className="p-2 border-l-2 border-emerald-500 pl-3"><div className="font-bold text-emerald-400">FLOW</div><div className={theme.textDim}>{t.zoneDesc?.flow}</div></div><div className="p-2 border-l-2 border-amber-500 pl-3"><div className="font-bold text-amber-400">AESTHETIC</div><div className={theme.textDim}>{t.zoneDesc?.aesthetic}</div></div></div></div>
+                        </div>
+                    );
+                    case 'milestone': return (
+                        <div className="space-y-6 font-mono">
+                            <div className="p-4 border border-indigo-500/50 bg-indigo-500/10 rounded"><div className="flex justify-between items-start"><div><h3 className="text-indigo-400 font-bold mb-2 flex items-center gap-2"><MapIcon size={18}/> {t.modals?.milestoneTitle}</h3><p className="text-xs text-indigo-300">{t.modals?.milestoneSub}</p></div><div className="text-right"><div className="text-[10px] text-slate-500 uppercase">TOTAL XP</div><div className={`text-xl font-bold ${theme.textMain}`}>{totalXP}</div></div></div></div>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4"><div className={`${themeMode === 'dark' ? 'bg-slate-800 border-slate-700' : 'bg-slate-50 border-slate-200'} p-4 rounded-xl border`}><h4 className="text-orange-400 font-bold mb-2 flex items-center gap-2"><Award size={16}/> {t.modals?.xpDefinitions.career.title}</h4><p className={`text-xs ${theme.textDim} leading-relaxed`}>{t.modals?.xpDefinitions.career.desc}</p></div><div className={`${themeMode === 'dark' ? 'bg-slate-800 border-slate-700' : 'bg-slate-50 border-slate-200'} p-4 rounded-xl border`}><h4 className="text-emerald-400 font-bold mb-2 flex items-center gap-2"><Shield size={16}/> {t.modals?.xpDefinitions.life.title}</h4><p className={`text-xs ${theme.textDim} leading-relaxed`}>{t.modals?.xpDefinitions.life.desc}</p></div></div>
+                            <div className="space-y-6 relative border-l-2 border-slate-700 ml-3 pl-6">{t.modals?.flightPath.map((step, i) => { const isActive = totalXP >= step.xpMin && totalXP < step.xpMax; const isCompleted = totalXP >= step.xpMax; const isLocked = totalXP < step.xpMin; let progress = 0; if (isActive) { progress = ((totalXP - step.xpMin) / (step.xpMax - step.xpMin)) * 100; } else if (isCompleted) { progress = 100; } return (<div key={i} className={`relative transition-all duration-300 ${isLocked ? 'opacity-50 grayscale' : 'opacity-100'}`}><div className={`absolute -left-[31px] top-0 w-4 h-4 rounded-full border-2 flex items-center justify-center bg-slate-900 ${ isActive ? 'border-cyan-500 animate-pulse' : isCompleted ? 'border-emerald-500' : 'border-slate-600' }`}>{isCompleted && <div className="w-2 h-2 bg-emerald-500 rounded-full"></div>}{isActive && <div className="w-2 h-2 bg-cyan-500 rounded-full"></div>}</div><div className={`${themeMode === 'dark' ? 'bg-slate-800 border-slate-700' : 'bg-slate-50 border-slate-200'} p-4 rounded-xl border ${isActive ? 'ring-1 ring-cyan-500/50 shadow-[0_0_15px_rgba(6,182,212,0.1)]' : ''}`}><div className="flex justify-between items-start mb-2"><div className="flex items-center gap-2">{isLocked ? <LockIcon size={14} className="text-slate-500"/> : isCompleted ? <CheckCircle size={14} className="text-emerald-500"/> : <Zap size={14} className="text-cyan-500"/>}<h4 className={`text-sm font-bold ${isActive ? 'text-cyan-400' : isCompleted ? 'text-emerald-400' : theme.textDim}`}>{step.phase}</h4></div><span className="text-[10px] font-mono text-slate-500">{step.xpMin} - {step.xpMax} XP</span></div><div className="mb-4"><div className="flex justify-between text-[10px] mb-1 text-slate-400"><span>PROGRESS</span><span>{Math.round(progress)}%</span></div><div className="w-full bg-slate-700 h-1.5 rounded-full overflow-hidden"><div className={`h-full transition-all duration-1000 ${isCompleted ? 'bg-emerald-500' : 'bg-cyan-500'}`} style={{ width: `${progress}%` }}></div></div></div><div className="mb-3"><div className={`text-xs font-bold mb-1 ${theme.textMain}`}>{step.theme}</div><div className={`text-[10px] ${theme.textDim}`}>{step.goal}</div></div>{step.unlocksText && (<div className="text-[9px] font-bold text-amber-500 uppercase tracking-wider mb-2 mt-3">{step.unlocksText}</div>)}<div className="space-y-2 border-t border-slate-700/50 pt-2"><div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">REQUIRED SKILLS (推進燃料)</div>{step.skills.map((skill, idx) => (<div key={idx} className="flex gap-2 items-start"><div className={`w-1 h-1 rounded-full mt-1.5 ${isActive ? 'bg-cyan-500' : 'bg-slate-600'}`}></div><div><span className={`text-xs font-bold ${isActive ? theme.textHighlight : theme.textDim} mr-1`}>{skill.name}:</span><span className={`text-xs ${theme.textDim}`}>{skill.desc}</span></div></div>))}</div></div></div>); })}</div>
+                        </div>
+                    );
+                    default: return <div className="p-4 text-center text-slate-500">Module Loaded.</div>;
+                }
+            };
+
+            return (
+                <div className={`min-h-[100dvh] xl:h-[100dvh] ${theme.bg} ${theme.textMain} font-sans selection:bg-cyan-500/30 xl:overflow-hidden flex flex-col transition-colors duration-500 relative touch-pan-y`}>
+                    <Toast message={toast} onClose={() => setToast(null)} theme={theme} />
+                    <header className={`h-16 ${theme.headerBg} ${theme.headerBorder} border-b flex items-center justify-between px-6 z-20 backdrop-blur-sm transition-colors duration-300 flex-none sticky top-0 xl:static`}>
+                        <div className="flex items-center space-x-4">
+                            <div className="w-10 h-10 bg-cyan-500/10 border border-cyan-500/30 rounded flex items-center justify-center"><Crosshair className="text-cyan-500" /></div>
+                            <div>
+                                <h1 className="text-xl font-bold tracking-widest text-cyan-500 text-shadow-sm uppercase hidden md:block">{t.appTitle}</h1>
+                                <h1 className="text-xl font-bold tracking-widest text-cyan-500 text-shadow-sm uppercase md:hidden">LYNN_OS</h1>
+                                <div className="flex items-center space-x-2 text-[10px] text-cyan-500 font-mono"><span className="px-1.5 py-0.5 bg-cyan-500/10 border border-cyan-500/30 rounded">v22.67</span><span className="text-emerald-500 animate-pulse">● {t.online}</span></div>
+                            </div>
+                        </div>
+                        <div className="flex items-center space-x-4 md:space-x-8 font-mono text-sm">
+                             <button onClick={() => handleSetTheme(themeMode === 'dark' ? 'light' : 'dark')} className={`p-2 rounded border transition-colors ${theme.buttonInactive}`}>{themeMode === 'dark' ? <Sun size={14} className="text-amber-400" /> : <Moon size={14} className="text-indigo-500" />}</button>
+                             {/* Language Switcher */}
+                             <button onClick={() => handleSetLang(lang === 'en' ? 'zh' : 'en')} className={`flex items-center gap-2 px-3 py-1.5 rounded border transition-colors text-xs font-bold ${theme.buttonInactive}`}><Languages size={14} className="text-cyan-500" /><span>{lang === 'en' ? 'EN / 繁中' : '繁中 / EN'}</span></button>
+                             <div className={`h-8 w-[1px] ${themeMode === 'dark' ? 'bg-slate-800' : 'bg-slate-200'} hidden md:block`}></div>
+                             <div className="hidden md:flex items-center space-x-6"><div className="flex items-center gap-2"><Briefcase size={14} className="text-orange-400"/><span className={theme.textDim}>{t.proXp}:</span><span className="text-orange-400 font-bold">{professionalMiles}</span></div><div className="flex items-center gap-2"><Home size={14} className="text-emerald-400"/><span className={theme.textDim}>{t.lifeXp}:</span><span className="text-emerald-400 font-bold">{lifeMiles}</span></div></div>
+                        </div>
+                    </header>
+
+                    <main className="flex-1 p-4 xl:p-6 grid grid-cols-1 xl:grid-cols-12 gap-6 overflow-visible xl:overflow-hidden pb-10 xl:pb-6">
+                        {/* Left Column */}
+                        <div className="col-span-1 xl:col-span-3 flex flex-col gap-6 h-auto min-h-0">
+                            <Panel title={t.spatialAwareness} className="h-auto min-h-[250px] xl:h-1/3" icon={Globe} theme={theme} onClick={() => setActiveSection('phase')} ><RadarWidget phase={rhythmPhase} t={t} theme={theme} /></Panel>
+                            <Panel title={t.systemProtocols} className="h-auto min-h-[300px] xl:flex-1" icon={ClipboardCheck} theme={theme}><div className="p-4 h-full"><ChecklistModule userId={user?.uid} t={t} theme={theme} /></div></Panel>
+                        </div>
+                         {/* Center Column */}
+                         <div className="col-span-1 xl:col-span-6 flex flex-col gap-6 h-auto min-h-0">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 h-auto xl:h-32 shrink-0">
+                                <Panel className="h-32 sm:h-auto flex items-center justify-center" theme={theme}><Gauge label={t.focus} value={tasks.filter(t=>t.status !== 'done').length > 5 ? 90 : 45} unit={t.load} color="cyan" theme={theme} /></Panel>
+                                <div className="col-span-1 sm:col-span-2 relative group cursor-pointer h-32 sm:h-auto" onClick={() => setActiveSection('milestone')}>
+                                    <Panel className="flex flex-col relative overflow-hidden h-full" theme={theme}>
+                                         <div className="absolute inset-0 bg-[linear-gradient(90deg,transparent_49%,rgba(6,182,212,0.1)_50%,transparent_51%)] pointer-events-none"></div>
+                                         <div className="w-full h-full p-4 flex flex-col justify-between relative z-10">
+                                            <div className="flex justify-between items-center text-[9px] uppercase tracking-widest font-mono text-cyan-500 opacity-60"><span>{t.hudLabels?.lEng}</span><span>{t.hudLabels?.status}</span><span>{t.hudLabels?.rEng}</span></div>
+                                            <div className="flex items-end justify-between gap-4">
+                                                <div className="flex-1 text-right"><div className="text-2xl font-bold text-orange-400 font-mono tracking-tighter">{professionalMiles}</div><div className="w-full h-2 bg-slate-800/50 rounded-l-full rounded-r-sm overflow-hidden mt-1 flex justify-end"><div className="h-full bg-gradient-to-l from-orange-500 to-orange-600/50" style={{ width: `${Math.min((professionalMiles / (totalXP || 1)) * 100, 100)}%` }}></div></div><div className="text-[9px] text-orange-500/70 font-mono mt-0.5">{t.hudLabels?.thrustA}</div></div>
+                                                <div className="flex flex-col items-center pb-1"><div className={`text-xs font-bold ${theme.textDim} mb-1 uppercase tracking-wider`}>{t.totalXp}</div><div className={`text-3xl font-black font-mono tracking-tighter ${theme.textHighlight}`}>{totalXP.toLocaleString()}</div></div>
+                                                <div className="flex-1 text-left"><div className="text-2xl font-bold text-emerald-400 font-mono tracking-tighter">{lifeMiles}</div><div className="w-full h-2 bg-slate-800/50 rounded-r-full rounded-l-sm overflow-hidden mt-1"><div className="h-full bg-gradient-to-r from-emerald-500 to-emerald-600/50" style={{ width: `${Math.min((lifeMiles / (totalXP || 1)) * 100, 100)}%` }}></div></div><div className="text-[9px] text-emerald-500/70 font-mono mt-0.5">{t.hudLabels?.thrustB}</div></div>
+                                            </div>
+                                         </div>
+                                    </Panel>
+                                </div>
+                            </div>
+                            <Panel title={t.tacticalDisplay} className="h-[500px] xl:h-auto xl:flex-1" icon={Target} theme={theme} actions={<div className="flex gap-1"><div className="w-2 h-2 rounded-full bg-red-500 animate-pulse"></div><div className="w-2 h-2 rounded-full bg-amber-500"></div><div className="w-2 h-2 rounded-full bg-emerald-500"></div></div>}>
+                                <div className="p-4 h-full"><TacticalHUD tasks={tasks} onAddTask={handleAddTask} onUpdateTask={handleUpdateTask} onDeleteTask={handleDeleteTask} onClearCompleted={handleClearCompleted} t={t} theme={theme} /></div>
+                            </Panel>
+                         </div>
+                         {/* Right Column */}
+                         <div className="col-span-1 xl:col-span-3 flex flex-col gap-4 xl:gap-6 h-auto min-h-0">
+                            <Panel title={t.signalFilter} className="h-48 xl:h-[30%]" icon={Filter} theme={theme} actions={<div className="flex items-center gap-2 opacity-80"><span className="text-[10px] text-rose-500 font-bold font-mono">{tasks.filter(t => t.status === 'noise').length} SIGNAL(S)</span><Activity size={10} className="text-rose-500 animate-pulse"/></div>}><div className="p-4 h-full"><SignalFilter tasks={tasks} t={t} theme={theme} /></div></Panel>
+                            <Panel title={t.flightRecorder} className="h-[400px] xl:flex-1" icon={Database} theme={theme} actions={<button onClick={handleClearHistory} className="flex items-center gap-1 text-[9px] text-rose-400 hover:text-rose-300 transition-colors opacity-70 hover:opacity-100"><Eraser size={10} /> {t.archiveLogs}</button>}>
+                                <div className="p-4 h-full flex flex-col gap-3">
+                                    <div className="flex-1 min-h-0"><LogConsole history={history} onClearHistory={handleClearHistory} onDeleteLogEntry={handleDeleteLogEntry} t={t} theme={theme} /></div>
+                                    <div className={`border-t ${theme.panelBorder} pt-3 shrink-0`}><QuickActions onTrigger={updateMiles} onShowInfo={() => setActiveSection('actionDefs')} currentPhaseId={currentPhaseId} t={t} theme={theme} /></div>
+                                </div>
+                            </Panel>
+                            <div className="grid grid-cols-4 gap-2 shrink-0">
+                                <SciFiButton label={t.manual} icon={BookOpen} onClick={() => setActiveSection('manual')} color="rose" danger theme={theme} />
+                                <SciFiButton label={t.specs} icon={Cpu} onClick={() => setActiveSection('specs')} color="indigo" theme={theme} />
+                                <SciFiButton label={t.waypoints} icon={MapIcon} onClick={() => setActiveSection('waypoints')} color="emerald" theme={theme} />
+                                <SciFiButton label={t.patternBtn} icon={BrainCircuit} onClick={() => setActiveSection('patterns')} color="cyan" theme={theme} />
+                            </div>
+                         </div>
+                    </main>
+
+                    {activeSection && (
+                        <DetailModal title={t.modals?.[activeSection === 'manual' ? 'emergency' : activeSection] || t.aiAdvisorTitle || activeSection} color="cyan" onClose={() => setActiveSection(null)} theme={theme}>
+                            {renderModalContent()}
+                        </DetailModal>
+                    )}
+                </div>
+            );
+        };
+
+        const root = createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
